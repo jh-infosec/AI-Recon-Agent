@@ -1,0 +1,76 @@
+{
+  "envelope_version": "1.0",
+  "generated": "2026-10-27T11:23:06Z",
+  "source": {
+    "tool": "ai-recon-agent",
+    "version": "1.2.0",
+    "run_id": "6b23025b"
+  },
+  "subject": {
+    "kind": "log_workspace",
+    "id": "logs/lab131-web",
+    "label": "logs/lab131-web"
+  },
+  "findings": [
+    {
+      "id": "79b75bb899df026d",
+      "key": "hunt_t1595",
+      "severity": "medium",
+      "title": "Full TCP port scan against 192.168.92.131 (20+ ports hit in ~16s)",
+      "evidence": "2026-10-27T10:03:20+0000 co1508kali2 kernel: FW-SYN: IN=eth0 OUT= MAC=00:0c:29:49:3a:d1:00:0c:29:e0:5e:06:08:00 SRC=192.168.92.129 DST=192.168.92.131 LEN=44 TOS=0x00 PREC=0x00 TTL=45 ID=10152 PROTO=TCP SPT=36713 DPT=22 WINDOW=1024 RES=0x00 SYN URGP=0",
+      "validated": false,
+      "mitre": "T1595",
+      "recommendation": "Block/rate-limit 192.168.92.129 at the firewall, alert on SYN bursts to many distinct destination ports from one source IP within a short window (classic nmap -p- signature)."
+    },
+    {
+      "id": "9b9492923e5fc4a6",
+      "key": "hunt_t1595",
+      "severity": "low",
+      "title": "Web server fingerprinting via scanner user-agents",
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:31 +0000] \"GET / HTTP/1.1\" 200 10975 \"-\" \"Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)\"",
+      "validated": false,
+      "mitre": "T1595",
+      "recommendation": "Ensure WAF/reverse proxy blocks or flags known scanner user-agents (Nmap NSE, WhatWeb, gobuster, ffuf); these are reliable low-noise IOCs."
+    },
+    {
+      "id": "312fca5a4cc14ab3",
+      "key": "hunt_t1595",
+      "severity": "high",
+      "title": "Mass directory/file brute force (gobuster, 13,845 requests in ~11s)",
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET / HTTP/1.1\" 200 3324 \"-\" \"gobuster/3.8.2\"",
+      "validated": false,
+      "mitre": "T1595",
+      "recommendation": "Rate-limit per-IP request volume on the web tier, deploy a WAF rule for high-velocity 404 patterns, and block 192.168.92.129 pending investigation."
+    },
+    {
+      "id": "c9751d443cfe0af4",
+      "key": "hunt_t1190",
+      "severity": "high",
+      "title": "Exposed /admin/ panel discovered and returned HTTP 200",
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:59 +0000] \"GET /admin/ HTTP/1.1\" 200 696 \"-\" \"gobuster/3.8.2\"",
+      "validated": false,
+      "mitre": "T1190",
+      "recommendation": "Verify whether /admin/ should be internet-reachable; if not, restrict via network ACL or require authentication/VPN. Audit admin panel for default/weak credentials given it was discovered by the scanner."
+    },
+    {
+      "id": "161d8b75666480c0",
+      "key": "hunt_t1190",
+      "severity": "high",
+      "title": "Exposed /backup/ directory returned HTTP 200",
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET /backup/ HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\"",
+      "validated": false,
+      "mitre": "T1190",
+      "recommendation": "Immediately audit contents of /backup/ for sensitive data (DB dumps, credentials, source code); remove public access and move backups outside the webroot."
+    },
+    {
+      "id": "d657f3ac3a94e08c",
+      "key": "hunt_t1595",
+      "severity": "info",
+      "title": "sshd connection/version-exchange errors coincide with port scan (no auth attempts)",
+      "evidence": "2026-10-27T10:03:31+0000 co1508kali2 sshd[21658]: OpenSSL version mismatch. Built against 30000090, you have 30600050",
+      "validated": false,
+      "mitre": "T1595",
+      "recommendation": "No action needed beyond noting correlation; confirm via auth_summary / full auth log (ssh.log here is minimal) that no Accepted/Failed login lines exist for this IP. Consider enabling verbose sshd logging to capture source IPs of connection attempts for better scan attribution."
+    }
+  ]
+}

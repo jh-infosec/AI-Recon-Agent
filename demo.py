@@ -43,6 +43,17 @@ RUNS = {
                "then the VM's sshd log is hunted and compared.",
     },
 }
+RUNS["2"] = {
+    "folder": "live-20261027",
+    "recon": "20261027T100317+0000_192-168-92-131.json",
+    # The hunt and purple runs made with v1.2.0, after the fixes this lab
+    # led to. The first ones (v1.0.2) are kept in the same folder for the
+    # tests that replay what went wrong.
+    "hunt": "hunt_20261027T112033+0000_logs-lab131-web.json",
+    "purple": "purple_20261027T112539+0000_192-168-92-131.json",
+    "lab": "The same VM with Apache, a robots.txt naming /backup/, an empty /admin/ "
+           "and firewall logging. Three logs are hunted: Apache, firewall SYNs and sshd.",
+}
 LATEST = max(RUNS, key=int)
 
 EXIT_OK = 0
@@ -155,6 +166,12 @@ def replay_purple(say, purple: dict):
         elif st.get("note"):
             for line in _wrap("why: " + plain_dashes(str(st["note"]))):
                 say(console.note(line), 0.5)
+    for nr in purple.get("not_run") or []:
+        badge = console.c(" NEVER RAN ", console.BLACK, console.ON_WHITE, console.BOLD)
+        label = console.c(f"step {nr.get('step')}", console.BRIGHT_WHITE, console.BOLD)
+        say(f"  {badge} {label} {console.c(str(nr.get('tool')), console.BRIGHT_WHITE)}")
+        say(console.note("why: refused before it sent anything, so there was no traffic to miss"),
+            0.5)
     blind = len(steps) - sum(1 for s in steps if s.get("seen_in_logs"))
     say("")
     say(console.agent("purple", f"{len(steps) - blind} of {len(steps)} steps left a trace in "

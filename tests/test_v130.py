@@ -92,3 +92,27 @@ def test_long_notes_are_wrapped_not_cut():
 def test_demo_is_packaged(name):
     text = (ROOT / "pyproject.toml").read_text()
     assert f'"{name}"' in text and 'ai-demo = "demo:main"' in text
+
+
+# --------------------------------------------------------------------------- #
+# v1.4.2: run 2, the web lab, with the corrected hunt and purple reports
+# --------------------------------------------------------------------------- #
+def test_run_2_is_the_default(capsys):
+    assert demo.LATEST == "2"
+    _, out = _run(capsys)
+    assert "live-20261027" in out.splitlines()[0]
+
+
+def test_run_2_shows_the_corrected_purple(capsys):
+    _, out = _run(capsys, "--run", "2")
+    assert "11 of 13 steps left a trace in the logs; 2 were blind spots." in out
+    assert out.count("NEVER RAN") == 2
+    assert '"WhatWeb/0.6.4"' in out                                     # step 2, seen
+    assert '"GET /robots.txt HTTP/1.1" 200 280 "-" "ai-recon-agent (study tool)"' in out
+
+
+def test_run_2_replays_the_v1_2_hunt_with_every_finding_delivered():
+    import json
+    run = demo.RUNS["2"]
+    hunt = json.loads((demo.FIXTURES / run["folder"] / run["hunt"]).read_text())
+    assert hunt["tool_version"] == "1.2.0" and hunt["envelope_excluded"] == []

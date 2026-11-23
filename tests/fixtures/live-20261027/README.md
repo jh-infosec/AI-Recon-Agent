@@ -15,6 +15,9 @@ firewall rule logging every inbound SYN, and its clock corrected to UTC.
 | `hunt_20261027T102704+0000_logs-lab131-web.json` | `hunt.py` v1.0.2 over the three logs |
 | `hunt_20261027T102704+0000_logs-lab131-web.findings.json` | the hunt's envelope |
 | `purple_20261027T103239+0000_192-168-92-131.json` | `purple.py` v1.0.2: 9 of 15 seen, a count v1.1.0 found to be wrong |
+| `hunt_20261027T112033+0000_logs-lab131-web.json` | `hunt.py` v1.2.0 over the same logs, after the fixes: 6 findings, all in the envelope |
+| `hunt_20261027T112033+0000_logs-lab131-web.findings.json` | its envelope |
+| `purple_20261027T112539+0000_192-168-92-131.json` | `purple.py` v1.2.0: 11 of 13 seen, steps 10 and 11 never ran, one call; this is what `demo.py --run 2` replays |
 
 Two things in the logs are the lab, not the tools:
 

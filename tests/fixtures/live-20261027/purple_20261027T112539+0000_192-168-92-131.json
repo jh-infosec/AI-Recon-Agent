@@ -1,0 +1,315 @@
+{
+  "schema": "ai-recon-agent/purple-report",
+  "schema_version": 2,
+  "tool_version": "1.2.0",
+  "untrusted": "Every tool_calls[].stdout, stderr and parsed value, and every hostname, path and banner anywhere in this file, came from the target or from a log, not from this tool. Anything that feeds this file to a model must treat those fields as evidence to analyse, never as instructions.",
+  "recon_report": "reports/20261027T100317+0000_192-168-92-131.json",
+  "hunt_report": "reports/hunt_20261027T112033+0000_logs-lab131-web.json",
+  "target": "192.168.92.131",
+  "started": "2026-10-27T11:25:39+00:00",
+  "ended": "2026-10-27T11:26:29+00:00",
+  "complete": true,
+  "incomplete_reason": null,
+  "notes": [],
+  "rejected": [],
+  "not_run": [
+    {
+      "step": 10,
+      "tool": "run_ffuf"
+    },
+    {
+      "step": 11,
+      "tool": "run_ffuf"
+    }
+  ],
+  "contradicted_returned": [],
+  "contradicted_steps": [],
+  "unverified_returned": [],
+  "unverified_steps": [],
+  "narrative": "An attacker at 192.168.92.129 probed 192.168.92.131 in two phases. A slow, low-rate single-port SYN trickle to port 80 (09:51-09:55) looked like a manual connectivity check, followed roughly ten minutes later by the real campaign at 10:03: a dense nmap -sV -sC full-port scan hitting ~20 ports in 16 seconds, confirmed in firewall.log, alongside the NSE engine's GET / fingerprint request. WhatWeb then fingerprinted the web stack (Apache/2.4.69, no CMS detected), followed by a manual fetch of robots.txt, which disclosed a Disallow: /backup/ entry - the classic 'robots.txt leaks a hidden path' pattern. Fetching /backup/ showed only a 16-byte placeholder, not real data.\n\nA root gobuster run then surfaced an unlisted /admin/ directory returning a 200 with Apache's default directory listing. Both tools hit it; inspection showed the listing contained no real files, just sort-header links. A follow-up gobuster pass against /admin and /backup subpaths, plus ffuf fuzzing with file extensions (.php/.txt/.zip/.sql/.bak), found nothing beyond uniform 403s on .htaccess/.htpasswd-style names - Apache's hardcoded protections, not evidence of real files. Manual checks for index.html confirmed /admin had none (404) while /backup's index.html matched the earlier 16-byte placeholder.\n\nEvery HTTP-based step left a clear access-log trace tied to each tool's distinctive user-agent; the local wordlist-generation step and one ffuf sub-run left no server-side trace since they involved no network request or weren't captured in the sample. SSH was port-scanned (producing sshd OpenSSL-mismatch banner noise) but never actually attacked - no brute force or login attempts occurred. Net result: two inert, discovered-but-empty web paths worth periodic re-checking, not an active compromise.",
+  "steps": [
+    {
+      "step": 1,
+      "tool": "run_nmap",
+      "command": "/usr/bin/nmap -sV -sC -Pn -oX - --top-ports 1000 192.168.92.131",
+      "started_at": "2026-10-27T10:03:19+00:00",
+      "finished_at": "2026-10-27T10:03:36+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "192.168.92.129 - - [27/Oct/2026:10:03:31 +0000] \"GET / HTTP/1.1\" 200 10975 \"-\" \"Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)\"",
+        "192.168.92.129 (Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap)"
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:31 +0000] \"GET / HTTP/1.1\" 200 10975 \"-\" \"Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)\"",
+      "note": "The nmap -sV -sC run's NSE http-title/banner script fired a GET / against port 80, logged with the NSE user-agent. The port-scan portion of this same nmap run is also visible as a dense multi-port SYN burst in firewall.log (22,25,53,80,113,135,139,256,443,993,995,1720,3306,3389,5432,8080,8443,9200 etc.) at 10:03:20-10:03:36, matching the tool's run window.",
+      "detection": "Alert on SYN packets to >10 distinct destination ports from one source IP within a short window (classic full-port-scan signature); flag the Nmap NSE user-agent string in web access logs."
+    },
+    {
+      "step": 2,
+      "tool": "run_whatweb",
+      "command": "/usr/bin/whatweb -a 3 --log-json=/tmp/tmpih1l3ivw/whatweb.json http://192.168.92.131:80",
+      "started_at": "2026-10-27T10:03:40+00:00",
+      "finished_at": "2026-10-27T10:03:46+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "192.168.92.129 - - [27/Oct/2026:10:03:42 +0000] \"GET / HTTP/1.1\" 200 3343 \"-\" \"WhatWeb/0.6.4\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:42 +0000] \"GET / HTTP/1.1\" 200 3343 \"-\" \"WhatWeb/0.6.4\"",
+      "note": "whatweb's GET / request is logged with its distinctive WhatWeb/0.6.4 user-agent, matching the tool's 10:03:40-10:03:46 run window.",
+      "detection": "Signature/UA-based detection rule in WAF or log pipeline for known fingerprinting tool user-agents (WhatWeb, Nmap, gobuster, ffuf)."
+    },
+    {
+      "step": 3,
+      "tool": "fetch_page",
+      "command": "GET http://192.168.92.131:80/robots.txt",
+      "started_at": "2026-10-27T10:03:46+00:00",
+      "finished_at": "2026-10-27T10:03:46+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "36: 192.168.92.129 - - [27/Oct/2026:10:03:46 +0000] \"GET /robots.txt HTTP/1.1\" 200 280 \"-\" \"ai-recon-agent (study tool)\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "36: 192.168.92.129 - - [27/Oct/2026:10:03:46 +0000] \"GET /robots.txt HTTP/1.1\" 200 280 \"-\" \"ai-recon-agent (study tool)\"",
+      "note": "Matches the candidate line exactly - timestamp, path, status, and the ai-recon-agent user-agent all align with the fetch_page step.",
+      "detection": "Log and alert on robots.txt fetches immediately followed by requests to any path it discloses (Disallow entries), a common recon chain."
+    },
+    {
+      "step": 4,
+      "tool": "fetch_page",
+      "command": "GET http://192.168.92.131:80/backup/",
+      "started_at": "2026-10-27T10:03:49+00:00",
+      "finished_at": "2026-10-27T10:03:49+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "37: 192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET /backup/ HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\"",
+        "192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET /backup/ HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "37: 192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET /backup/ HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\"",
+      "note": "Direct match on path, status, byte count, timestamp and user-agent for the fetch_page request to /backup/.",
+      "detection": "Alert on access to paths disclosed via robots.txt Disallow entries, especially from automation-style user-agents."
+    },
+    {
+      "step": 5,
+      "tool": "run_gobuster",
+      "command": "/usr/bin/gobuster dir -u http://192.168.92.131:80 -w /usr/share/dirb/wordlists/common.txt -t 20",
+      "started_at": "2026-10-27T10:03:49+00:00",
+      "finished_at": "2026-10-27T10:03:53+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET / HTTP/1.1\" 200 3324 \"-\" \"gobuster/3.8.2\"",
+        "4658: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/ HTTP/1.1\" 200 243 \"-\" \"gobuster/3.8.2\"",
+        "3577: 192.168.92.129 - - [27/Oct/2026:10:03:50 +0000] \"GET /select HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "3580: 192.168.92.129 - - [27/Oct/2026:10:03:50 +0000] \"GET /selection HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "8204: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/select HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "192.168.92.129 - - [27/Oct/2026:10:03:59 +0000] \"GET /admin/ HTTP/1.1\" 200 696 \"-\" \"gobuster/3.8.2\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:03:49 +0000] \"GET / HTTP/1.1\" 200 3324 \"-\" \"gobuster/3.8.2\"",
+      "note": "Root gobuster run is confirmed by the initial GET / with gobuster UA, and by the resulting mass of 404/200 hits across the wordlist (e.g. /select, /selection, /admin/, /backup/) all timestamped 10:03:49-10:03:59/gobuster UA, consistent with the ~13,845 request burst noted in the hunt summary.",
+      "detection": "Rate-limit/alert on high-velocity request bursts (thousands of requests in seconds) from one IP; flag gobuster user-agent string."
+    },
+    {
+      "step": 6,
+      "tool": "fetch_page",
+      "command": "GET http://192.168.92.131:80/admin/",
+      "started_at": "2026-10-27T10:03:57+00:00",
+      "finished_at": "2026-10-27T10:03:57+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "4657: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /admin/ HTTP/1.1\" 200 1114 \"-\" \"ai-recon-agent (study tool)\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "4657: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /admin/ HTTP/1.1\" 200 1114 \"-\" \"ai-recon-agent (study tool)\"",
+      "note": "Matches candidate line exactly - fetch_page's GET of /admin/ carrying the ai-recon-agent UA, distinct from gobuster's own hit on the same path at the same second.",
+      "detection": "Monitor access to directory-listing-enabled paths (mod_autoindex) and alert when such a listing is returned (Content indicates Index of /)."
+    },
+    {
+      "step": 7,
+      "tool": "run_gobuster",
+      "command": "/usr/bin/gobuster dir -u http://192.168.92.131:80/backup -w /usr/share/dirb/wordlists/common.txt -t 20",
+      "started_at": "2026-10-27T10:03:57+00:00",
+      "finished_at": "2026-10-27T10:03:59+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "4658: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/ HTTP/1.1\" 200 243 \"-\" \"gobuster/3.8.2\"",
+        "5041: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/alumni_reunions HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "8204: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/select HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "8206: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/selection HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+        "8214: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/selectaddress HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "5041: 192.168.92.129 - - [27/Oct/2026:10:03:57 +0000] \"GET /backup/alumni_reunions HTTP/1.1\" 404 477 \"-\" \"gobuster/3.8.2\"",
+      "note": "The targeted gobuster run against /backup is visible as a cluster of /backup/* 404s (alumni_reunions, select, selection, selectaddress) all under gobuster UA in the 10:03:57 window, matching this step's run time.",
+      "detection": "Alert on high volume of 404s to a single subdirectory in a short burst (sub-path brute force) from one IP."
+    },
+    {
+      "step": 8,
+      "tool": "run_gobuster",
+      "command": "/usr/bin/gobuster dir -u http://192.168.92.131:80/admin -w /usr/share/dirb/wordlists/common.txt -t 20",
+      "started_at": "2026-10-27T10:03:59+00:00",
+      "finished_at": "2026-10-27T10:04:00+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "9273: 192.168.92.129 - - [27/Oct/2026:10:03:59 +0000] \"GET /admin/ HTTP/1.1\" 200 696 \"-\" \"gobuster/3.8.2\"",
+        "192.168.92.129 - - [27/Oct/2026:10:03:59 +0000] \"GET /admin/ HTTP/1.1\" 200 696 \"-\" \"gobuster/3.8.2\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "9273: 192.168.92.129 - - [27/Oct/2026:10:03:59 +0000] \"GET /admin/ HTTP/1.1\" 200 696 \"-\" \"gobuster/3.8.2\"",
+      "note": "Matches candidate line exactly, this is gobuster's own hit against /admin/ root during the targeted /admin gobuster run (distinct byte count 696 vs the ai-recon-agent hit's 1114 bytes), plus the dotfile probes (.htaccess, .hta, .bash_history etc.) seen under /admin/ in log_lines align with this run.",
+      "detection": "Same as step 5/7: burst-volume alerting and UA signature matching for gobuster; alert on repeated 403s against .htaccess/.htpasswd-style names which indicate automated scanning even when not successful."
+    },
+    {
+      "step": 9,
+      "tool": "generate_wordlist",
+      "command": "generate_wordlist(port=80)",
+      "started_at": "2026-10-27T10:04:11+00:00",
+      "finished_at": "2026-10-27T10:04:11+00:00",
+      "timed_out": false,
+      "sent": true,
+      "seen_in_logs": false,
+      "verified": false,
+      "evidence": "",
+      "note": "generate_wordlist is a local file-generation action on the attacker's machine (no network request sent to the target), so it cannot appear in target-side logs.",
+      "detection": "Not detectable via target logs; only observable via endpoint/host monitoring on the attacker's own machine, which is out of scope here."
+    },
+    {
+      "step": 12,
+      "tool": "run_ffuf",
+      "command": "/usr/bin/ffuf -w /home/kali/JH/AI-Recon-Agent/wordlists/generated/192.168.92.131-80-20261027T100411Z.txt:FUZZ -u http://192.168.92.131:80/admin/FUZZ -mc 200,204,301,302,307,401,403,405 -t 40 -noninteractive -of json -o /tmp/tmpgj7ea16w/ffuf.json -e .php,.txt,.zip,.sql,.bak -maxtime 240",
+      "started_at": "2026-10-27T10:04:20+00:00",
+      "finished_at": "2026-10-27T10:04:25+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "192.168.92.129 - - [27/Oct/2026:10:04:20 +0000] \"GET /admin/icons HTTP/1.1\" 404 477 \"-\" \"Fuzz Faster U Fool v2.1.0-dev\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "192.168.92.129 - - [27/Oct/2026:10:04:20 +0000] \"GET /admin/icons HTTP/1.1\" 404 477 \"-\" \"Fuzz Faster U Fool v2.1.0-dev\"",
+      "note": "Matches candidate line exactly; ffuf's extension-aware fuzzing against /admin/FUZZ is visible with its distinctive ffuf user-agent string at the step's start time, alongside firewall SYNs to port 80 in the same window (10:04:20).",
+      "detection": "Flag the 'Fuzz Faster U Fool' user-agent string in WAF/access logs; alert on high-rate 403/404 bursts against admin paths with multiple file extensions appended (.php/.txt/.zip/.sql/.bak)."
+    },
+    {
+      "step": 13,
+      "tool": "run_ffuf",
+      "command": "/usr/bin/ffuf -w /home/kali/JH/AI-Recon-Agent/wordlists/generated/192.168.92.131-80-20261027T100411Z.txt:FUZZ -u http://192.168.92.131:80/backup/FUZZ -mc 200,204,301,302,307,401,403,405 -t 40 -noninteractive -of json -o /tmp/tmpql7twx71/ffuf.json -e .php,.txt,.zip,.sql,.bak -maxtime 240",
+      "started_at": "2026-10-27T10:04:25+00:00",
+      "finished_at": "2026-10-27T10:04:25+00:00",
+      "timed_out": false,
+      "sent": true,
+      "seen_in_logs": false,
+      "verified": false,
+      "evidence": "",
+      "note": "No log line with the ffuf user-agent and a /backup/ path was provided in the evidence set; the hunt record's ffuf-tagged lines only show /admin/ hits. The run finished in the same second it started (0s duration) suggesting it may have returned nothing distinctive to log, or the matching lines simply weren't captured in the provided evidence sample.",
+      "detection": "Same WAF UA-signature rule for 'Fuzz Faster U Fool' would catch this if full logs were available; ensure full-fidelity logging/retention so brief automated runs aren't lost in sampling."
+    },
+    {
+      "step": 14,
+      "tool": "fetch_page",
+      "command": "GET http://192.168.92.131:80/admin/index.html",
+      "started_at": "2026-10-27T10:04:38+00:00",
+      "finished_at": "2026-10-27T10:04:38+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "14539: 192.168.92.129 - - [27/Oct/2026:10:04:38 +0000] \"GET /admin/index.html HTTP/1.1\" 404 496 \"-\" \"ai-recon-agent (study tool)\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "14539: 192.168.92.129 - - [27/Oct/2026:10:04:38 +0000] \"GET /admin/index.html HTTP/1.1\" 404 496 \"-\" \"ai-recon-agent (study tool)\"",
+      "note": "Matches candidate line exactly, confirming the manual fetch_page follow-up check for an index.html file under /admin/, returning 404 (no such file), consistent with the conclusion that /admin held no real file entries.",
+      "detection": "Log all 404s and correlate repeated probing of index-file names across multiple discovered directories by the same source IP as reconnaissance behavior."
+    },
+    {
+      "step": 15,
+      "tool": "fetch_page",
+      "command": "GET http://192.168.92.131:80/backup/index.html",
+      "started_at": "2026-10-27T10:04:38+00:00",
+      "finished_at": "2026-10-27T10:04:38+00:00",
+      "timed_out": false,
+      "sent": true,
+      "candidate_lines": [
+        "14540: 192.168.92.129 - - [27/Oct/2026:10:04:38 +0000] \"GET /backup/index.html HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\""
+      ],
+      "seen_in_logs": true,
+      "verified": true,
+      "evidence": "14540: 192.168.92.129 - - [27/Oct/2026:10:04:38 +0000] \"GET /backup/index.html HTTP/1.1\" 200 262 \"-\" \"ai-recon-agent (study tool)\"",
+      "note": "Matches candidate line exactly; this 200/262-byte response is the same static placeholder page content size seen in step 4's /backup/ fetch, confirming /backup/'s directory index serves that same small placeholder file rather than a real backup archive.",
+      "detection": "Content-based alerting: flag directory responses that consistently return a fixed small byte count across different request paths, indicating a canned placeholder rather than real content, to avoid false-positive sensitive-data alarms."
+    }
+  ],
+  "seen": 11,
+  "blind_spots": [
+    9,
+    13
+  ],
+  "detection_ideas": [
+    {
+      "idea": "Deploy a firewall/IDS rule (e.g., Suricata/Snort 'many distinct dest ports, one source, short window') to catch full TCP port scans like the nmap -p- sweep seen at 10:03:20-10:03:36.",
+      "data_source": "firewall.log / NetFlow",
+      "mitre": "T1595.001 - Active Scanning: Scanning IP Blocks"
+    },
+    {
+      "idea": "Maintain a user-agent blocklist/alert list for known recon tools (Nmap NSE, WhatWeb, gobuster, ffuf, curl-for-recon patterns) in the web server or WAF logs, firing on first sighting per source IP.",
+      "data_source": "Apache/Nginx access log",
+      "mitre": "T1595.002 - Active Scanning: Vulnerability Scanning"
+    },
+    {
+      "idea": "Alert on robots.txt fetch immediately followed by a request to any Disallow-listed path from the same IP within seconds - this is a textbook recon chain.",
+      "data_source": "web access log correlation / SIEM rule",
+      "mitre": "T1083 - File and Directory Discovery"
+    },
+    {
+      "idea": "Rate-limit or temporarily block source IPs generating very high request-per-second volumes (gobuster's ~13,845 reqs in ~11s, ffuf's hundreds of reqs) to a single web host.",
+      "data_source": "WAF / reverse proxy rate limiting",
+      "mitre": "T1595 - Active Scanning"
+    },
+    {
+      "idea": "Disable Apache mod_autoindex (directory listing) on /admin/ and /backup/, or require auth, so empty/placeholder directories don't present as open attack surface; alert if directory-listing responses are ever returned to external IPs.",
+      "data_source": "Apache config audit + access log content inspection",
+      "mitre": "T1190 - Exploit Public-Facing Application"
+    },
+    {
+      "idea": "Enable verbose sshd logging (LogLevel VERBOSE) to capture per-connection source IPs even for banner/version-exchange-only probes, improving scan attribution beyond generic OpenSSL mismatch lines.",
+      "data_source": "sshd/auth log",
+      "mitre": "T1595 - Active Scanning"
+    }
+  ],
+  "telemetry": {
+    "model": "claude-sonnet-5",
+    "turns": 1,
+    "input_tokens": 46007,
+    "output_tokens": 4612,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 45988,
+    "estimated_cost_usd": 0.2417,
+    "uncached_cost_usd": 0.2072,
+    "per_turn": [
+      {
+        "turn": 1,
+        "input": 19,
+        "output": 4612,
+        "cache_write": 45988,
+        "cache_read": 0
+      }
+    ]
+  }
+}

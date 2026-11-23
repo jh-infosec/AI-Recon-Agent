@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.2] - 2026-11-18
+
+Added: **the web lab is now the demo's default.** `demo.py` replays the second homelab run (Apache, `robots.txt`, directory brute force, three logs) with the hunt and purple reports made by v1.2.0 after the fixes that lab led to: all 6 hunt findings delivered, 11 of 13 recon steps matched to their exact log lines, two honest blind spots, and the two refused ffuf calls shown as never ran. The three reports join `tests/fixtures/live-20261027/` beside the earlier v1.0.2 ones, which the tests still replay to show what went wrong. `--run 1` replays the SSH-only lab.
+
+Tests: 3 new (1,033 passed, 8 skipped without a Shadowfax checkout or a git checkout).
+
 ## [1.4.1] - 2026-11-18
 
 Fixed: **the allowlist was tracked by git.** `config/targets.yaml` was committed in September 2026 and stayed tracked, because `.gitignore` only stops untracked files from being added. Its history holds every target ever allowlisted (lab VPN and homelab addresses, no credentials), contradicting this project's own rule that the allowlist is never committed, and release zips built from a clone carried it, so unzipping a release since v1.0.2 overwrote the student's own allowlist with the committed copy. The file is removed from the index (it stays on disk, still ignored), release zips no longer include it, and `tests/test_v141.py` fails in any git checkout where the allowlist, or anything from a session (reports, state, logs, generated rules or wordlists), is tracked again. The old commits still hold the history; they are lab addresses, so it is left there rather than rewritten.

@@ -241,8 +241,8 @@ stay that way until a box gives them something to do.
 ## v1.3.0 - demo mode (shipped)
 
 - `demo.py` replays a recorded lab run with no key, target or network.
-- Still to do: add the corrected second-run hunt and purple reports as
-  fixtures and offer them as run 2.
+- The corrected second-run reports were added in v1.4.2, and run 2 is the
+  default replay.
 
 ## v1.4.0 - Sigma rules and log collection (shipped)
 

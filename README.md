@@ -1,6 +1,6 @@
 # ai-recon-agent
 
-**v1.4.1**
+**v1.4.2**
 
 ai-recon-agent is a small security study kit with two halves: a **red-team
 recon agent** for practicing enumeration on machines you're authorized to
@@ -18,9 +18,10 @@ cd AI-Recon-Agent
 python demo.py
 ```
 
-This replays a real recorded run against my homelab VM: the recon session,
-the hunt through that VM's SSH log, and the purple-team comparison of what the
-defender could and couldn't see. It needs no API key, no target and no
+This replays a real recorded run against my homelab VM: the recon session
+(web fingerprinting, robots.txt, directory brute force), the hunt through the
+VM's Apache, firewall and SSH logs, and the purple-team comparison of what the
+defender could and couldn't see. `--run 1` replays the earlier SSH-only lab. It needs no API key, no target and no
 network, and it scans nothing; it reads the saved reports in
 `tests/fixtures/` and prints them the way a live session does. `--fast` skips
 the pauses, `--list` shows the recorded runs.
