@@ -372,6 +372,7 @@ def _smb_view(parsed: dict) -> dict:
         "denied": parsed.get("denied", []),
         "unreachable": parsed.get("unreachable", []),
         "listing_restricted": bool(parsed.get("listing_restricted")),
+        "server": parsed.get("server") or {},
     }
     got_data = view["shares"] or view["users"] or view["groups"]
     if not got_data and (view["listing_restricted"] or view["denied"]):
@@ -1272,9 +1273,28 @@ _SMB_UNREACHABLE = re.compile(
 )
 _SMB_ANON_OK = re.compile(r"Anonymous login successful", re.IGNORECASE)
 # "	ADMIN$          Disk      Remote Admin"
+# [ \t] and NOT \s, the same fix the LDAP parser needed: on THM Kenobi the
+# "anonymous" share had an empty comment, \s* ran over the line break, and the
+# whole IPC$ row became that share's comment. The model then reported the
+# hostname as coming from "an IPC$ comment" and never mentioned the one share
+# that mattered.
 _SMB_SHARE_ROW = re.compile(
-    r"^\s+(?P<name>\S+)\s+(?P<type>Disk|IPC|Printer)\s*(?P<comment>.*)$", re.MULTILINE
+    r"^[ \t]+(?P<name>\S+)[ \t]+(?P<type>Disk|IPC|Printer)[ \t]*(?P<comment>[^\n]*)$",
+    re.MULTILINE,
 )
+# rpcclient netshareenumall: "netname: anonymous" then indented remark/path.
+_RPC_SHARE = re.compile(
+    r"^netname:[ \t]*(?P<name>[^\n]+)\n(?:[ \t]+remark:[ \t]*(?P<remark>[^\n]*)\n)?"
+    r"(?:[ \t]+path:[ \t]*(?P<path>[^\n]*))?",
+    re.MULTILINE,
+)
+# rpcclient querydominfo: "Server:\t\tKENOBI"
+_RPC_DOMINFO = re.compile(r"^(?P<key>Domain|Server|Comment):[ \t]*(?P<value>[^\n]*)$",
+                          re.MULTILINE)
+# Shares every Samba or Windows host has. Listing their contents tells you
+# nothing about this target, so the coverage gate does not ask for it.
+SMB_DEFAULT_SHARES = {"ipc$", "print$", "admin$", "netlogon", "sysvol"}
+_SMB_SHARE_NAME = re.compile(r"^[A-Za-z0-9_.$ -]{1,80}$")
 _SMB_SHARE_HEADER = re.compile(r"^\s+Sharename\s+Type\s+Comment", re.MULTILINE)
 # "user:[svc-admin] rid:[0x44f]"
 _RPC_ENTRY = re.compile(r"^(?P<kind>user|group):\[(?P<name>[^\]]*)\]\s*rid:\[(?P<rid>[^\]]*)\]",
@@ -1330,7 +1350,7 @@ def parse_smb_enum(text: str) -> dict:
     """
     text = text or ""
     out = {"anonymous_login": False, "shares": [], "users": [], "groups": [],
-           "denied": [], "unreachable": [], "listing_restricted": False}
+           "denied": [], "unreachable": [], "listing_restricted": False, "server": {}}
     if not text.strip():
         return {**out, "parse_error": "empty smb output"}
 
@@ -1359,10 +1379,29 @@ def parse_smb_enum(text: str) -> dict:
                     "name": name,
                     "type": m.group("type"),
                     "comment": m.group("comment").strip(),
+                    "path": "",
                 })
         for m in _RPC_ENTRY.finditer(body):
             entry = {"name": m.group("name"), "rid": m.group("rid")}
             (out["users"] if m.group("kind") == "user" else out["groups"]).append(entry)
+        if label == "share enum":
+            for m in _RPC_SHARE.finditer(body):
+                name = m.group("name").strip()
+                path = (m.group("path") or "").strip()[:200]
+                if not name:
+                    continue
+                known = next((sh for sh in out["shares"] if sh["name"] == name), None)
+                if known is not None:
+                    if path:
+                        known["path"] = path
+                else:
+                    out["shares"].append({"name": name, "type": "", "path": path,
+                                          "comment": (m.group("remark") or "").strip()})
+        if label == "domain info":
+            for m in _RPC_DOMINFO.finditer(body):
+                value = m.group("value").strip()[:120]
+                if value:
+                    out["server"][m.group("key").lower()] = value
 
     # The trap. A share table that printed its header and no rows, from a
     # server that accepted the login, is a refusal wearing a success. Every
@@ -1370,6 +1409,14 @@ def parse_smb_enum(text: str) -> dict:
     # NETLOGON and SYSVOL, so "no shares" is not a result this can produce.
     if saw_share_table and not out["shares"]:
         out["listing_restricted"] = True
+
+    # Newer smbclient no longer prints "Anonymous login successful", so on
+    # Kenobi this stayed False while the null session handed back three
+    # shares and the domain info. The model was told
+    # session_setup_accepted: false and had to argue its way around it. Data
+    # returned over -N and rpcclient -U '' IS the null session being accepted.
+    if out["shares"] or out["users"] or out["groups"] or out["server"]:
+        out["anonymous_login"] = True
 
     out["share_count"] = len(out["shares"])
     out["user_count"] = len(out["users"])
@@ -1443,4 +1490,173 @@ def parse_ldap_enum(text: str) -> dict:
             if is_vhost_candidate(name) and name not in out["hostnames"]:
                 out["hostnames"].append(name)
     out["entry_count"] = len(out["entries"])
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# footprinting: FTP, NFS, RPC and SMB share listings (v1.5.0)
+#
+# THM Kenobi had FTP, rpcbind and NFS open and the session examined none of
+# them, while the coverage gate said 4/4. These parsers back the read-only
+# tools that close that gap. Every value here came from the target.
+# --------------------------------------------------------------------------- #
+MAX_LISTING = 100
+
+# showmount -e: "Export list for 10.0.0.5:" then "/var *" rows.
+_EXPORT_ROW = re.compile(r"^(?P<path>/[^\s]*)[ \t]+(?P<clients>[^\n]*)$", re.MULTILINE)
+_NFS_REFUSED = re.compile(
+    r"RPC: (?:Program not registered|Authentication error)|access denied|"
+    r"Permission denied", re.IGNORECASE)
+_NFS_UNREACHABLE = re.compile(
+    r"RPC: (?:Port mapper failure|Unable to receive|Timed out|Remote system error)|"
+    r"Unable to receive|No route to host|Connection refused", re.IGNORECASE)
+
+
+def parse_showmount(text: str) -> dict:
+    """
+    `showmount -e` output.
+
+        {"exports": [{"path", "clients": [...], "world": bool}],
+         "header": bool, "refused": bool, "unreachable": bool}
+
+    `world` is the finding: an export whose client list is `*` or
+    `(everyone)` can be mounted from anywhere, including your attack box.
+    """
+    text = text or ""
+    out = {"exports": [], "header": False, "refused": False, "unreachable": False}
+    if not text.strip():
+        return {**out, "parse_error": "empty showmount output"}
+    out["header"] = "Export list for" in text
+    if out["header"]:
+        body = text.split("Export list for", 1)[1].split("\n", 1)[-1]
+        for m in _EXPORT_ROW.finditer(body):
+            clients = [c for c in re.split(r"[,\s]+", m.group("clients").strip()) if c]
+            out["exports"].append({
+                "path": m.group("path")[:200],
+                "clients": clients[:20],
+                "world": any(c in ("*", "(everyone)", "everyone") for c in clients),
+            })
+            if len(out["exports"]) >= MAX_LISTING:
+                break
+    out["refused"] = bool(_NFS_REFUSED.search(text))
+    out["unreachable"] = bool(_NFS_UNREACHABLE.search(text)) and not out["header"]
+    out["export_count"] = len(out["exports"])
+    return out
+
+
+# rpcinfo -p:   "    100003    3   tcp   2049  nfs"
+# nmap rpcinfo: "  100003  3,4         2049/tcp   nfs"
+_RPC_ROW_RPCINFO = re.compile(
+    r"^[ \t]*(?P<program>\d{6,9})[ \t]+(?P<version>[\d,]+)[ \t]+(?P<proto>tcp6?|udp6?)"
+    r"[ \t]+(?P<port>\d{1,5})(?:[ \t]+(?P<service>\S+))?[ \t]*$", re.MULTILINE)
+_RPC_ROW_NMAP = re.compile(
+    r"^[ \t]*(?P<program>\d{6,9})[ \t]+(?P<version>[\d,]+)[ \t]+(?P<port>\d{1,5})/"
+    r"(?P<proto>tcp6?|udp6?)(?:[ \t]+(?P<service>\S+))?[ \t]*$", re.MULTILINE)
+
+
+def parse_rpcinfo(text: str) -> dict:
+    """
+    The RPC programs a portmapper advertises, from `rpcinfo -p` or from the
+    output of nmap's rpcinfo script (the two print the columns differently).
+
+        {"programs": [{"program", "version", "proto", "port", "service"}],
+         "services": [names], "nfs": bool, "mountd": bool}
+
+    mountd is what matters for the next step: NFS exports are listed through
+    it, so an advertised mountd means showmount -e has something to ask.
+    """
+    text = text or ""
+    out = {"programs": [], "services": [], "nfs": False, "mountd": False}
+    if not text.strip():
+        return {**out, "parse_error": "empty rpcinfo output"}
+    seen = set()
+    for rx in (_RPC_ROW_RPCINFO, _RPC_ROW_NMAP):
+        for m in rx.finditer(text):
+            row = {
+                "program": m.group("program"),
+                "version": m.group("version"),
+                "proto": m.group("proto"),
+                "port": int(m.group("port")),
+                "service": (m.group("service") or "")[:40],
+            }
+            key = (row["program"], row["proto"], row["port"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out["programs"].append(row)
+            if len(out["programs"]) >= MAX_LISTING:
+                break
+    out["services"] = sorted({r["service"] for r in out["programs"] if r["service"]})
+    out["nfs"] = any(s in ("nfs", "nfs_acl") for s in out["services"])
+    out["mountd"] = "mountd" in out["services"]
+    if "No remote programs registered" in text:
+        out["empty"] = True
+    return out
+
+
+# smbclient ls: "  log.txt      N    12237  Wed Sep  4 07:49:09 2019"
+_SMB_LS_ROW = re.compile(
+    r"^[ \t]+(?P<name>.+?)[ \t]+(?P<attr>[DAHSRNVI]+)[ \t]+(?P<size>\d+)[ \t]+"
+    r"(?P<date>\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})[ \t]*$", re.MULTILINE)
+
+
+def parse_smb_ls(text: str) -> dict:
+    """
+    One anonymous `smbclient //host/share -N -c ls`.
+
+        {"entries": [{"name", "dir": bool, "size", "date"}],
+         "denied": bool, "unreachable": bool}
+
+    Names only. Nothing is downloaded, so this says a file exists and how
+    big it is, never what is in it.
+    """
+    text = text or ""
+    out = {"entries": [], "denied": False, "unreachable": False}
+    if not text.strip():
+        return {**out, "parse_error": "empty smbclient output"}
+    for m in _SMB_LS_ROW.finditer(text):
+        name = m.group("name").strip()
+        if name in (".", ".."):
+            continue
+        out["entries"].append({
+            "name": name[:200],
+            "dir": "D" in m.group("attr"),
+            "size": int(m.group("size")),
+            "date": m.group("date"),
+        })
+        if len(out["entries"]) >= MAX_LISTING:
+            out["truncated"] = True
+            break
+    out["denied"] = bool(_SMB_DENIED.search(text))
+    out["unreachable"] = bool(_SMB_UNREACHABLE.search(text)) and not out["entries"]
+    out["entry_count"] = len(out["entries"])
+    return out
+
+
+def is_listable_share(name: str, kind: str = "Disk") -> bool:
+    """A share worth listing: a disk share that is not one every host has."""
+    name = (name or "").strip()
+    return (bool(_SMB_SHARE_NAME.match(name)) and name.lower() not in SMB_DEFAULT_SHARES
+            and (kind or "Disk") == "Disk")
+
+
+# FTP LIST output varies by server; the name is the last field of a Unix-style
+# line, and anything that does not look like one is kept whole.
+_FTP_UNIX_ROW = re.compile(
+    r"^(?P<perm>[dl-][rwxsStT-]{9})\s+\S+\s+\S+\s+\S+\s+(?P<size>\d+)\s+"
+    r"(?P<date>\w{3}\s+\d{1,2}\s+[\d:]{4,5})\s+(?P<name>.+)$")
+
+
+def parse_ftp_listing(lines: list) -> list:
+    out = []
+    for raw in (lines or [])[:MAX_LISTING]:
+        line = str(raw).rstrip()[:300]
+        if not line:
+            continue
+        m = _FTP_UNIX_ROW.match(line)
+        if m:
+            out.append({"name": m.group("name")[:200], "dir": m.group("perm")[0] == "d",
+                        "size": int(m.group("size")), "date": m.group("date")})
+        else:
+            out.append({"name": line, "dir": None, "size": None, "date": ""})
     return out

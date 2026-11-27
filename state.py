@@ -79,7 +79,12 @@ _CHECK_NAME = re.compile(
     r"|Web service on \d{1,5} (fingerprinted|content-enumerated)"
     r"|Port \d{1,5} correctly excluded from web checks"
     r"|Hostname [A-Za-z0-9.\-]{1,253} correctly skipped for vhost fuzzing"
-    r"|Virtual hosts fuzzed for [A-Za-z0-9.\-]{1,253})$"
+    r"|Virtual hosts fuzzed for [A-Za-z0-9.\-]{1,253}"
+    r"|SMB enumerated anonymously|LDAP enumerated anonymously"
+    r"|FTP on \d{1,5} checked for anonymous access"
+    r"|SSH on \d{1,5} fingerprinted|RPC services listed|NFS exports listed"
+    r"|SMB share [A-Za-z0-9_.$ -]{1,80} contents listed"
+    r"|Service on port \d{1,5} examined)$"
 )
 _TIMESTAMP_FILE = re.compile(r"^\d{8}T\d{6}Z\.json$")
 
@@ -356,6 +361,22 @@ def _outcome_map(raw) -> dict:
     return out
 
 
+# v1.5.0 footprinting outcomes, keyed "ftp:21", "rpc", "nfs", "share:<name>".
+# A share name came from the target, so the key is re-validated on read.
+_SERVICE_OUTCOMES = {"ok", "refused", "blocked"}
+_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+
+
+def _service_outcome_map(raw) -> dict:
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, outcome in list(raw.items())[:MAX_LIST]:
+        if isinstance(key, str) and _SERVICE_KEY.match(key) and outcome in _SERVICE_OUTCOMES:
+            out[key] = outcome
+    return out
+
+
 def _actions(tool_calls, surface=None) -> dict:
     """
     Reduce the recorded calls to what the coverage gate needs: which ports
@@ -369,7 +390,8 @@ def _actions(tool_calls, surface=None) -> dict:
            "enum_outcome": _outcome_map(surface.get("enum_outcome")),
            "fingerprint_outcome": _outcome_map(surface.get("fingerprint_outcome")),
            "smb_outcome": _ad_outcome(surface.get("smb_outcome")),
-           "ldap_outcome": _ad_outcome(surface.get("ldap_outcome"))}
+           "ldap_outcome": _ad_outcome(surface.get("ldap_outcome")),
+           "service_outcome": _service_outcome_map(surface.get("service_outcome"))}
     if not isinstance(tool_calls, list):
         return out
     for call in tool_calls[:MAX_LIST]:

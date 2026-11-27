@@ -273,6 +273,10 @@ def test_a_permissive_target_satisfies_the_checks_too():
     s.ingest("run_smb_enum", {}, {"shares": [{"name": "backups", "type": "Disk", "comment": ""}]})
     s.ingest("run_ldap_enum", {}, {"entries": [{"sAMAccountName": ["svc-admin"]}]})
     assert s.smb_outcome == "ok" and s.ldap_outcome == "ok"
+    # v1.5.0: a readable non-default share is listed before the gate is done.
+    assert "SMB share backups contents listed" in coverage_summary(coverage(s))["missed"]
+    s.ingest("run_smb_share_list", {"share": "backups"},
+             {"share": "backups", "entries": [{"name": "creds.txt"}]})
     assert coverage_summary(coverage(s))["complete"]
 
 

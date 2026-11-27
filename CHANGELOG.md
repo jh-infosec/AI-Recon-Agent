@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.5.0] - 2026-11-27
+
+From the first TryHackMe run, against Kenobi (FTP, SSH, HTTP, rpcbind, Samba, NFS). The agent found all seven services with correct versions for $0.10, but the run showed three problems.
+
+Fixed: **the SMB parser lost the share that mattered.** Kenobi's `anonymous` share has an empty comment. The share-row regex used `\s*` before the comment, which ran over the line break, so the whole `IPC$` row became the comment of `anonymous`. The model then said the hostname leaked through "an IPC$ comment" and left `anonymous` out of its summary. It's the same bug v0.7.0 fixed in the LDAP parser, and the fix is the same: `[ \t]` instead of `\s`. The parser now also reads each share's path from `netshareenumall` (`anonymous` is `/home/kenobi/share`) and the server name from `querydominfo`.
+
+Fixed: **the model was told the null session failed when it worked.** `session_setup_accepted` came from smbclient printing "Anonymous login successful", which newer versions no longer do. On Kenobi it read `false` beside three shares and the domain info, and the model had to argue its way past it. Data returned over a null session now counts as the session being accepted.
+
+Fixed: **the coverage gate said 4/4 with three services never looked at.** It had rules for web, DNS, SMB and LDAP only, so FTP, rpcbind and NFS had nothing to fail. It now has a check for each service this agent has a tool for, and any open port nothing examined is reported as **UNCOVERED**. Uncovered ports count against the total and are never handed back to the model, because it has no tool for them. Replayed through the new gate, the Kenobi run scores 6 of 9 and the finish would have been returned for FTP, NFS and the `anonymous` share. That's also the first real target that would trip the early-finish return.
+
+Added: **four read-only footprinting tools**, matching the first pass of the HTB Footprinting module:
+- `run_ftp_enum`: banner, anonymous login, top-level `LIST`. It sends USER, PASS, PASV, LIST and QUIT and nothing else. No downloads, no uploads, and never `SITE`, which is where ProFTPD's mod_copy bug lives.
+- `run_rpcinfo`: `rpcinfo -p`. Not needed when nmap's default scripts already printed the table, and the gate accepts either.
+- `run_nfs_enum`: `showmount -e`, flagging exports open to `*`. Mounts nothing.
+- `run_smb_share_list`: `smbclient -N -c ls` on one non-default share. Names and sizes only. Default shares and odd names are refused before anything runs.
+
+Recon envelopes gain `anonymous_ftp_login`, `nfs_exports_listed` and `anonymous_smb_share_readable` findings when those come back open. A refused login is correct configuration and produces no finding.
+
+The Kenobi report is kept as `tests/fixtures/thm-kenobi-20261127/`, with the broken v1.4.2 parse still in it so the fix stays visible.
+
+Changed: the README sets the API key with `read -rs` instead of `export ANTHROPIC_API_KEY=...`, so the key never sits in shell history.
+
+Tests: 44 new (1,079 passed, 6 skipped without a Shadowfax checkout). Three older tests changed because they treated an unexamined RDP, MSRPC or readable share as done.
+
 ## [1.4.2] - 2026-11-18
 
 Added: **the web lab is now the demo's default.** `demo.py` replays the second homelab run (Apache, `robots.txt`, directory brute force, three logs) with the hunt and purple reports made by v1.2.0 after the fixes that lab led to: all 6 hunt findings delivered, 11 of 13 recon steps matched to their exact log lines, two honest blind spots, and the two refused ffuf calls shown as never ran. The three reports join `tests/fixtures/live-20261027/` beside the earlier v1.0.2 ones, which the tests still replay to show what went wrong. `--run 1` replays the SSH-only lab.

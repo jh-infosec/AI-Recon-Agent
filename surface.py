@@ -28,6 +28,7 @@ because the methodology is what is being learned.
 import re
 from dataclasses import dataclass, field
 
+import parsers
 from parsers import is_vhost_candidate
 from safety import validate_ldap_base_dn
 
@@ -151,6 +152,53 @@ AD_OUTCOMES = ("ok", "restricted", "rootdse_only", "denied")
 _AD_RANK = {name: len(AD_OUTCOMES) - i for i, name in enumerate(AD_OUTCOMES)}
 
 
+# Footprinting outcomes. "refused" is a satisfied check: the question was asked
+# and the server said no (anonymous FTP off, no exports, share denied), which
+# is correct configuration and a result in itself, as with SMB and LDAP.
+SERVICE_OUTCOMES = ("ok", "refused", "blocked")
+_SERVICE_RANK = {"blocked": 0, "refused": 1, "ok": 2}
+SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rquotad"}
+MAX_SHARE_CHECKS = 5
+
+
+def best_service_outcome(*outcomes: str) -> str:
+    good = [o for o in outcomes if o in _SERVICE_RANK]
+    return max(good, key=_SERVICE_RANK.get) if good else ""
+
+
+def _ftp_outcome(parsed: dict) -> str:
+    if parsed.get("anonymous_login"):
+        return "ok"
+    if parsed.get("error") or not parsed.get("login_reply"):
+        return "blocked"
+    return "refused"
+
+
+def _rpc_outcome(parsed: dict) -> str:
+    if parsed.get("programs"):
+        return "ok"
+    return "refused" if parsed.get("empty") else "blocked"
+
+
+def _nfs_outcome(parsed: dict) -> str:
+    if parsed.get("exports"):
+        return "ok"
+    if parsed.get("header") or parsed.get("refused"):
+        return "refused"
+    return "blocked"
+
+
+def _share_outcome(parsed: dict) -> str:
+    if parsed.get("entries"):
+        return "ok"
+    if parsed.get("denied"):
+        return "refused"
+    if parsed.get("unreachable") or parsed.get("parse_error"):
+        return "blocked"
+    return "ok"   # answered, and the share is empty
+
+
 def best_ad_outcome(*outcomes: str) -> str:
     """The strongest of several AD outcomes; unknown values count for nothing."""
     known = [o for o in outcomes if o in _AD_RANK]
@@ -253,6 +301,19 @@ class AttackSurface:
     non_content_http: dict = field(default_factory=dict)
     scanned: bool = False                             # has nmap run at all
 
+    # v1.5.0 footprinting. THM Kenobi had FTP, rpcbind and NFS open, none was
+    # looked at, and the gate said 4/4 because it had no rule for them.
+    ftp_ports: set = field(default_factory=set)
+    ssh_ports: dict = field(default_factory=dict)     # port -> nmap read a version
+    rpcbind_open: bool = False
+    rpc_programs_by_nmap: int = 0                     # rows in nmap's rpcinfo script
+    nfs_open: bool = False
+    rpc_aux_ports: set = field(default_factory=set)   # mountd, nlockmgr, status...
+    # Non-default disk shares the null session listed, for the share check.
+    smb_shares: list = field(default_factory=list)
+    # "ftp:21" | "rpc" | "nfs" | "share:<name>" -> "ok" | "refused" | "blocked"
+    service_outcome: dict = field(default_factory=dict)
+
     # what was done
     # port -> "ok" | "empty" | "blocked". The talk this came from calls the
     # failure "completion bias": an agent marks a step done that produced
@@ -289,6 +350,7 @@ class AttackSurface:
     prior_ldap_outcome: str = ""
     prior_enum_outcome: dict = field(default_factory=dict)
     prior_fingerprint_outcome: dict = field(default_factory=dict)
+    prior_service_outcome: dict = field(default_factory=dict)
     prior_timestamp: str = ""
 
     # ------------------------------------------------------------------ feed
@@ -334,6 +396,22 @@ class AttackSurface:
                         self.smb_open = True
                     if port in (389, 636, 3268, 3269) or svc.startswith("ldap"):
                         self.ldap_open = True
+                    if svc == "ftp" or (port == 21 and svc in ("", "ftp")):
+                        self.ftp_ports.add(port)
+                    if svc == "ssh":
+                        self.ssh_ports[port] = bool(p.get("product") or p.get("version"))
+                    if svc == "rpcbind" or port == 111:
+                        self.rpcbind_open = True
+                        table = (p.get("scripts") or {}).get("rpcinfo")
+                        if table:
+                            rows = parsers.parse_rpcinfo(table).get("programs") or []
+                            self.rpc_programs_by_nmap = max(self.rpc_programs_by_nmap, len(rows))
+                            if any(r["service"] in ("nfs", "mountd") for r in rows):
+                                self.nfs_open = True
+                    if svc in ("nfs", "nfs_acl", "mountd") or port == 2049:
+                        self.nfs_open = True
+                    if svc in RPC_SERVICES and port not in (111, 2049):
+                        self.rpc_aux_ports.add(port)
             self._add_hostnames(parsed)
 
         elif tool_name == "run_whatweb":
@@ -385,6 +463,33 @@ class AttackSurface:
             # Best wins, as for web enumeration: a second call that fails must
             # not erase a first one that worked.
             self.smb_outcome = best_ad_outcome(self.smb_outcome, new)
+            for sh in parsed.get("shares") or []:
+                name = str(sh.get("name") or "")
+                if parsers.is_listable_share(name, sh.get("type") or "Disk") \
+                        and name not in self.smb_shares:
+                    self.smb_shares.append(name)
+
+        elif tool_name == "run_ftp_enum":
+            try:
+                port = int(tool_input.get("port", 21))
+            except (TypeError, ValueError):
+                port = 21
+            self._record_service(f"ftp:{port}", _ftp_outcome(parsed))
+
+        elif tool_name == "run_rpcinfo":
+            self._record_service("rpc", _rpc_outcome(parsed))
+            if parsed.get("nfs") or parsed.get("mountd"):
+                self.nfs_open = True
+
+        elif tool_name == "run_nfs_enum":
+            self._record_service("nfs", _nfs_outcome(parsed))
+
+        elif tool_name == "run_smb_share_list":
+            # parsed is None when the share name itself was refused, which
+            # asked the target nothing and so records nothing.
+            share = str((parsed or {}).get("share") or "")
+            if share:
+                self._record_service(f"share:{share}", _share_outcome(parsed))
 
         elif tool_name == "run_ldap_enum":
             if parsed.get("entries"):
@@ -460,7 +565,15 @@ class AttackSurface:
             self.prior_enum_outcome[int(port)] = outcome
         for port, outcome in (actions.get("fingerprint_outcome") or {}).items():
             self.prior_fingerprint_outcome[int(port)] = outcome
+        for key, outcome in (actions.get("service_outcome") or {}).items():
+            if isinstance(key, str) and SERVICE_KEY.match(key) and outcome in _SERVICE_RANK:
+                self.prior_service_outcome[key] = outcome
         self.prior_timestamp = str(previous.get("timestamp") or "")
+
+    def _record_service(self, key: str, outcome: str) -> None:
+        if SERVICE_KEY.match(key):
+            self.service_outcome[key] = best_service_outcome(
+                self.service_outcome.get(key, ""), outcome)
 
     def _record_enum_outcome(self, port: int, parsed: dict, result: dict) -> None:
         # The best outcome a port has seen this session wins: two gobuster runs
@@ -538,6 +651,11 @@ class AttackSurface:
             "fingerprint_outcome": {
                 str(k): v for k, v in sorted(self.fingerprint_outcome.items())
             },
+            "ftp_ports": sorted(self.ftp_ports),
+            "nfs_open": self.nfs_open,
+            "rpcbind_open": self.rpcbind_open,
+            "smb_shares": list(self.smb_shares),
+            "service_outcome": dict(sorted(self.service_outcome.items())),
         }
 
 
@@ -756,6 +874,8 @@ def coverage(surface: AttackSurface) -> list:
         else:
             checks.append(Check(name, False, missing, state="miss"))
 
+    checks += _footprint_checks(surface)
+
     # Vhost fuzzing sends a Host header to a WEB server. With no content web
     # port there is nothing to send it to, so raising the obligation would be
     # a check no session could satisfy - the shape v0.5.11 cleared when an IP
@@ -792,7 +912,132 @@ def coverage(surface: AttackSurface) -> list:
             surface.prior_timestamp,
         ))
 
+    checks += _uncovered_checks(surface)
     return checks
+
+
+# --------------------------------------------------------------------------- #
+# footprinting (v1.5.0)
+# --------------------------------------------------------------------------- #
+_SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ._/()+:-]")
+
+
+def _service_check(name: str, key: str, surface: "AttackSurface", missing: str,
+                   ok: str, refused: str) -> Check:
+    now = surface.service_outcome.get(key, "")
+    prior = surface.prior_service_outcome.get(key, "")
+    effective = best_service_outcome(now, prior)
+    from_prior = bool(prior) and effective == prior and effective != best_service_outcome(now)
+    stamp = (f" in a previous session ({surface.prior_timestamp})" if surface.prior_timestamp
+             else " in a previous session") if from_prior else ""
+    if effective == "ok":
+        return Check(name, True, ok + stamp, from_prior=from_prior,
+                     state="prior" if from_prior else "pass")
+    if effective == "refused":
+        return Check(name, True, refused + stamp, from_prior=from_prior,
+                     state="prior" if from_prior else "pass")
+    if effective == "blocked":
+        return Check(name, False, "the tool ran but got no readable answer from the "
+                     "service (timed out, reset, or not what it claimed to be)",
+                     state="blocked")
+    return Check(name, False, missing, state="miss")
+
+
+def _footprint_checks(surface: "AttackSurface") -> list:
+    """
+    One check per non-web service this agent has a read-only tool for. Before
+    v1.5.0 these had no rule at all, so a box whose interesting services were
+    FTP and NFS could pass the gate on its web port alone.
+    """
+    checks = []
+    for port in sorted(surface.ftp_ports):
+        checks.append(_service_check(
+            f"FTP on {port} checked for anonymous access", f"ftp:{port}", surface,
+            f"port {port} runs FTP but its banner and anonymous login were never "
+            f"checked (run_ftp_enum)",
+            "anonymous login was accepted and the top-level directory listed",
+            "the banner was read and the anonymous login was refused, which is "
+            "correct configuration and a result in itself"))
+
+    for port, has_version in sorted(surface.ssh_ports.items()):
+        if has_version:
+            checks.append(Check(
+                f"SSH on {port} fingerprinted", True,
+                "nmap read the version and host keys, which is the whole of a "
+                "read-only look at SSH", state="pass"))
+
+    if surface.rpcbind_open:
+        if surface.rpc_programs_by_nmap:
+            checks.append(Check(
+                "RPC services listed", True,
+                f"nmap's rpcinfo script listed {surface.rpc_programs_by_nmap} "
+                f"registered programs", state="pass"))
+        else:
+            checks.append(_service_check(
+                "RPC services listed", "rpc", surface,
+                "rpcbind is open on 111 but the programs it advertises were never "
+                "listed (run_rpcinfo)",
+                "rpcinfo listed the registered programs",
+                "the portmapper answered with no registered programs"))
+
+    if surface.nfs_open:
+        checks.append(_service_check(
+            "NFS exports listed", "nfs", surface,
+            "NFS is advertised but its exports were never listed (run_nfs_enum)",
+            "showmount listed the exports and who may mount them",
+            "mountd answered and offered no exports, or refused to list them"))
+
+    for share in surface.smb_shares[:MAX_SHARE_CHECKS]:
+        checks.append(_service_check(
+            f"SMB share {share} contents listed", f"share:{share}", surface,
+            f"the null session listed a non-default share '{share}' but its "
+            f"contents were never listed (run_smb_share_list)",
+            "the top level was listed over the null session",
+            "the share refused the null session, so its name is all that leaks"))
+    return checks
+
+
+def _claimed_ports(surface: "AttackSurface") -> set:
+    """Open ports some check already speaks for."""
+    claimed = set(surface.web_ports) | set(surface.non_content_http)
+    claimed |= set(surface.ftp_ports) | set(surface.rpc_aux_ports)
+    # SSH is claimed even without a version: a banner and host keys are all
+    # a read-only look can get, and nmap already tried for both.
+    claimed |= set(surface.ssh_ports)
+    if surface.dns_open:
+        claimed.add(53)
+    for port, label in surface.services.items():
+        svc = (label or "").split(" ", 1)[0]
+        if surface.smb_open and (port in (139, 445) or svc in ("microsoft-ds", "netbios-ssn")):
+            claimed.add(port)
+        if surface.ldap_open and (port in (389, 636, 3268, 3269) or svc.startswith("ldap")):
+            claimed.add(port)
+        if svc == "domain":
+            claimed.add(port)
+    if surface.rpcbind_open:
+        claimed.add(111)
+    if surface.nfs_open:
+        claimed.add(2049)
+    return claimed
+
+
+def _uncovered_checks(surface: "AttackSurface") -> list:
+    """
+    Every open port nothing above examined. Not satisfied, because nobody
+    looked; and not a MISS, because the model has no tool for it and handing
+    the finish back would only cost a turn. UNCOVERED says exactly that: the
+    report is honest that "N/N" does not include this port, and the operator
+    knows to look by hand.
+    """
+    out = []
+    for port in sorted(set(surface.open_ports) - _claimed_ports(surface)):
+        label = _SAFE_LABEL.sub("", surface.services.get(port, "") or "")[:60].strip()
+        out.append(Check(
+            f"Service on port {port} examined", False,
+            f"{label or 'an unidentified service'} is open but no tool in this agent "
+            f"examines it beyond nmap's banner; look at it by hand",
+            state="uncovered"))
+    return out
 
 
 def vhost_covered(host: str, fuzzed: str) -> bool:
@@ -867,6 +1112,10 @@ def coverage_summary(checks: list) -> dict:
         "empty": [c.name for c in checks if c.state == "empty"],
         "blocked": [c.name for c in checks if c.state == "blocked"],
         "partial": [c.name for c in checks if c.state == "partial"],
+        # Open ports with no tool behind them. Listed apart from "missed" in
+        # spirit, though they are in it too: the session did not fail to do
+        # something it could, it reached the edge of what this agent does.
+        "uncovered": [c.name for c in checks if c.state == "uncovered"],
     }
 
 

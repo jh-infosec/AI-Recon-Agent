@@ -528,6 +528,32 @@ A refusal satisfies the coverage check. The question was asked, the target
 answered, and correct configuration is a finding; leaving it outstanding would
 mean a hardened domain controller could never complete the gate.
 
+### Footprinting and UNCOVERED (v1.5.0)
+
+Up to v1.4.2 the gate only had rules for web, DNS, SMB and LDAP. On THM Kenobi
+that meant FTP, rpcbind and NFS were open, nobody looked at them, and the
+session reported 4 of 4. A check that does not exist cannot fail.
+
+Each service with a read-only tool now has its own check: FTP (`run_ftp_enum`),
+rpcbind (nmap's rpcinfo script or `run_rpcinfo`), NFS (`run_nfs_enum`) and each
+non-default disk share the null session listed (`run_smb_share_list`). SSH is
+satisfied by nmap reading its version and host keys, which is all a read-only
+look can get. As with SMB, a refusal is a pass: anonymous FTP turned off is
+correct configuration.
+
+Every other open port gets a check in a new state, `uncovered`. It is not
+satisfied, so "N of N" never quietly includes a port nobody examined. It is not
+a `miss` either, so it is never handed back to the model, which has no tool
+for it and would only burn a turn. Its detail is built from nmap's service
+label with everything but plain characters stripped, because that label came
+from the target.
+
+The FTP wrapper is the one new tool that speaks the protocol itself (Python's
+`ftplib`) instead of running a binary, so what it sends is fixed in the code:
+USER and PASS for the RFC 1635 anonymous account, PASV, LIST and QUIT. A test
+reads its source and fails if a transfer or a `SITE` command appears. `SITE
+CPFR/CPTO` is the ProFTPD mod_copy bug; finding it is the operator's job.
+
 ### telemetry.py
 
 Per-turn token counts and an estimated session cost. Prices are a local table

@@ -345,11 +345,19 @@ class SessionReport:
                     f"never attempted: confirm the target is reachable rather than "
                     f"re-running the same scan.\n\n"
                 )
+            if summary.get("uncovered"):
+                f.write(
+                    f"{len(summary['uncovered'])} open port(s) are UNCOVERED: no tool "
+                    f"in this agent examines them, so nothing looked past nmap's "
+                    f"banner. They count against the total on purpose. Look at them "
+                    f"by hand.\n\n"
+                )
             f.write("| | Check | Detail |\n|---|---|---|\n")
             for c in checks:
                 mark = {"pass": "PASS", "prior": "PRIOR", "miss": "MISS",
                         "empty": "EMPTY", "blocked": "BLOCKED",
-                        "partial": "PARTIAL"}.get(getattr(c, "state", None),
+                        "partial": "PARTIAL", "uncovered": "UNCOVERED"}.get(
+                            getattr(c, "state", None),
                                                   "PASS" if c.satisfied else "MISS")
                 f.write(f"| {mark} | {c.name} | {c.detail} |\n")
             f.write("\n### Attack surface discovered\n\n")
@@ -624,6 +632,12 @@ class SessionReport:
                     f"<p>{len(sm['from_prior'])} of those were satisfied by an earlier "
                     f"session against this target, not by this run.</p>"
                 )
+            if sm.get("uncovered"):
+                parts.append(
+                    f"<p>{len(sm['uncovered'])} open port(s) are uncovered: no tool in "
+                    f"this agent examines them, so nothing looked past nmap's banner. "
+                    f"Look at them by hand.</p>"
+                )
             if self._gate_returned:
                 parts.append(
                     "<p class='disclaimer'>The model first called finish with "
@@ -639,6 +653,7 @@ class SessionReport:
                 "pass": ("sev-low", "pass"), "prior": ("sev-info", "prior"),
                 "miss": ("sev-high", "miss"), "empty": ("sev-medium", "empty"),
                 "blocked": ("sev-medium", "blocked"), "partial": ("sev-medium", "partial"),
+                "uncovered": ("sev-medium", "uncovered"),
             }
             for c in cov["checks"]:
                 state = getattr(c, "state", None) or ("pass" if c.satisfied else "miss")

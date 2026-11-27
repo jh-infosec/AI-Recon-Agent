@@ -78,6 +78,10 @@ RECON_SEVERITY = {
     "discovered_hostname": "info",
     "anonymous_smb_enumeration": "medium",
     "anonymous_ldap_search": "medium",
+    # v1.5.0 footprinting.
+    "anonymous_ftp_login": "medium",
+    "nfs_exports_listed": "medium",
+    "anonymous_smb_share_readable": "medium",
 }
 
 
@@ -198,6 +202,38 @@ def from_recon(report: dict) -> dict:
                 evidence=f"{field}=ok (see the recon report's tool results)",
                 validated=True,
                 recommendation="Restrict anonymous access; it should be refused."))
+
+    # Footprinting outcomes. Only "ok" is a finding: "refused" is correct
+    # configuration, and "blocked" proved nothing either way.
+    for key_, outcome in sorted((surface.get("service_outcome") or {}).items()):
+        if outcome != "ok" or not isinstance(key_, str):
+            continue
+        if key_.startswith("ftp:") and key_[4:].isdigit():
+            port = int(key_[4:])
+            out.append(_finding(
+                target, "anonymous_ftp_login", str(port),
+                severity=RECON_SEVERITY["anonymous_ftp_login"],
+                title=f"FTP on port {port} accepts the anonymous login",
+                evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
+                validated=True, data={"port": port},
+                recommendation="Disable anonymous FTP unless the server is meant to be public."))
+        elif key_ == "nfs":
+            out.append(_finding(
+                target, "nfs_exports_listed", "",
+                severity=RECON_SEVERITY["nfs_exports_listed"],
+                title="NFS exports are listed to an unauthenticated client",
+                evidence="service_outcome nfs=ok (see the recon report's tool results)",
+                validated=True,
+                recommendation="Restrict exports to the hosts that need them; avoid '*'."))
+        elif key_.startswith("share:"):
+            share = key_[6:]
+            out.append(_finding(
+                target, "anonymous_smb_share_readable", share,
+                severity=RECON_SEVERITY["anonymous_smb_share_readable"],
+                title=f"SMB share {share} can be listed without credentials",
+                evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
+                validated=True, data={"share": share},
+                recommendation="Remove guest access from the share."))
 
     subject = {"kind": "host", "id": target, "label": target}
     return _envelope(report, subject, out)

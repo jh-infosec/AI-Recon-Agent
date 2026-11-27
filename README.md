@@ -85,8 +85,9 @@ sudo apt install nmap gobuster whatweb ffuf exploitdb seclists dnsutils
 # 2. Python deps
 pip install -r requirements.txt
 
-# 3. Your own Anthropic API key
-export ANTHROPIC_API_KEY=sk-ant-...
+# 3. Your own Anthropic API key. Paste it at the blank prompt and press Enter.
+#    It isn't echoed and doesn't land in your shell history.
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
 
 # 4. Create the allowlist and folders (first run only; never overwrites)
 python agent.py --init
@@ -299,7 +300,7 @@ envelope.py               - emits the portfolio findings envelope (spec lives in
 logtime.py                - log timestamps from four formats onto one UTC clock
 knowledge.py              - recon finding -> MITRE ATT&CK -> HTB Academy lookup
 detections.py             - hunt log-signal -> MITRE ATT&CK lookup
-tools/recon.py            - nmap / whatweb / gobuster / ffuf / dns / smb / ldap / searchsploit
+tools/recon.py            - nmap / whatweb / gobuster / ffuf / dns / smb / ldap / ftp / nfs / rpc / searchsploit
 tools/loganalysis.py      - read-only, path-locked log tools
 report.py                 - SessionReport (recon) + HuntReport (blue) -> MD + HTML + JSON
 config/targets.example.yaml - template; copy to targets.yaml (gitignored)

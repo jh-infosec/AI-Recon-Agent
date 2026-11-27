@@ -147,6 +147,9 @@ _CHECK_BADGE = {
     "empty": (" EMPTY ", ON_YELLOW, BRIGHT_WHITE),
     "blocked": (" BLOCKED ", ON_YELLOW, BRIGHT_WHITE),
     "partial": (" PARTIAL ", ON_YELLOW, BRIGHT_WHITE),
+    # v1.5.0: an open port nothing in this agent can examine. Not the
+    # model's fault, so not red, but not a pass either.
+    "uncovered": (" UNCOVERED ", ON_YELLOW, BRIGHT_WHITE),
 }
 
 
@@ -332,7 +335,8 @@ def highlights(tool_name: str, parsed: dict) -> list:
         # line and the operator could not tell a refusal from a crash.
         got = parsed.get("shares") or parsed.get("users") or parsed.get("groups")
         for sh in parsed.get("shares", [])[:10]:
-            out.append(f"share: {sh.get('name')} ({sh.get('type')})")
+            where = f" {sh.get('path')}" if sh.get("path") else ""
+            out.append(f"share: {sh.get('name')} ({sh.get('type') or '?'}){where}")
         for u in parsed.get("users", [])[:10]:
             out.append(f"user: {u.get('name')}")
         if not got and (parsed.get("listing_restricted") or parsed.get("denied")):
@@ -341,6 +345,38 @@ def highlights(tool_name: str, parsed: dict) -> list:
             out.append("anonymous enumeration refused (null session accepted, nothing readable)")
         for label in parsed.get("unreachable") or []:
             out.append(f"!did not reach the server: {label}")
+
+    elif tool_name == "run_ftp_enum":
+        if parsed.get("banner"):
+            out.append(f"banner: {parsed['banner'][:100]}")
+        if parsed.get("anonymous_login"):
+            out.append(f"anonymous login ACCEPTED, {parsed.get('listing_count', 0)} entries at /")
+            for e in parsed.get("listing", [])[:10]:
+                out.append(f"ftp: {e.get('name')}")
+        elif parsed.get("login_reply"):
+            out.append("anonymous login refused")
+        if parsed.get("error"):
+            out.append(f"!{parsed['error'][:120]}")
+
+    elif tool_name == "run_rpcinfo":
+        if parsed.get("services"):
+            out.append("rpc services: " + ", ".join(parsed["services"][:12]))
+
+    elif tool_name == "run_nfs_enum":
+        for e in parsed.get("exports", [])[:10]:
+            who = ", ".join(e.get("clients") or []) or "?"
+            out.append(f"export: {e.get('path')} -> {who}" + ("  (anyone)" if e.get("world") else ""))
+        if parsed.get("header") and not parsed.get("exports"):
+            out.append("no exports")
+        if parsed.get("unreachable"):
+            out.append("!mountd did not answer")
+
+    elif tool_name == "run_smb_share_list":
+        for e in parsed.get("entries", [])[:10]:
+            kind = "dir " if e.get("dir") else ""
+            out.append(f"{parsed.get('share')}: {kind}{e.get('name')} ({e.get('size')} bytes)")
+        if parsed.get("denied") and not parsed.get("entries"):
+            out.append(f"share {parsed.get('share')}: access denied")
 
     elif tool_name == "run_ldap_enum":
         if parsed.get("dns_host_name"):

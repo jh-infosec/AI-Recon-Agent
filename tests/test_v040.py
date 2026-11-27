@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import parsers  # noqa: E402
 import telemetry  # noqa: E402
 from apiclient import call_with_retry  # noqa: E402
-from surface import AttackSurface, coverage, coverage_summary  # noqa: E402
+from surface import AttackSurface, coverage, coverage_summary, unattempted  # noqa: E402
 
 NMAP_XML = """<?xml version="1.0"?>
 <nmaprun scanner="nmap">
@@ -528,13 +528,21 @@ def test_windows_box_with_no_web_server_passes_the_gate():
     left to do. The original point of this test was that the box must not be
     marked down for having no WEB server, and that still holds - the only
     outstanding item is the SMB one, and doing it completes the gate.
+
+    Amended again in v1.5.0: RDP and MSRPC are open on this box and no tool
+    here examines them, so they are reported UNCOVERED rather than silently
+    counted as done. They are not misses: nothing is handed back to the model
+    for them, and the web exclusion still never marks the box down.
     """
     s = _surface_from(BLUE_BOX_XML)
-    assert coverage_summary(coverage(s))["missed"] == ["SMB enumerated anonymously"]
+    sm = coverage_summary(coverage(s))
+    assert sm["uncovered"] == ["Service on port 135 examined", "Service on port 3389 examined"]
+    assert [c.name for c in unattempted(coverage(s))] == ["SMB enumerated anonymously"]
 
     s.ingest("run_smb_enum", {}, {"shares": [{"name": "IPC$", "type": "IPC", "comment": ""}]})
-    sm = coverage_summary(coverage(s))
-    assert sm["complete"], f"still flagged: {sm['missed']}"
+    checks = coverage(s)
+    assert unattempted(checks) == []
+    assert coverage_summary(checks)["missed"] == coverage_summary(checks)["uncovered"]
 
 
 def test_the_exclusion_is_explained_not_hidden():

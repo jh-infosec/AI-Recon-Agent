@@ -111,6 +111,12 @@ Ground rules:
   generate_wordlist builds a list for THAT target (its stack, its found \
   files, its hostnames); run it through ffuf or gobuster as a second pass. \
   If port 53 is open, try run_dns_enum (a zone transfer is a big finding).
+- Every open service gets a first look, not just the web: FTP gets \
+  run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \
+  run_rpcinfo unless nmap already printed its rpcinfo table, NFS gets \
+  run_nfs_enum (export list), and SMB gets run_smb_enum and then \
+  run_smb_share_list on each non-default disk share it found. A service \
+  you did not look at is reported as UNCOVERED, so say why if you skip one.
 - After EVERY tool result, explain in plain language what it means, why it \
   matters, and name the relevant concept. Map findings to a MITRE ATT&CK \
   technique and an HTB Academy module. Use this lookup so your pointers are \
@@ -290,6 +296,59 @@ TOOLS = [
         },
     },
     {
+        "name": "run_ftp_enum",
+        "description": (
+            "FTP footprinting on one port: reads the banner, tries the public "
+            "anonymous login (the RFC 1635 'anonymous' account, nothing else), "
+            "and if it is accepted lists the top-level directory. READ-ONLY: it "
+            "sends USER, PASS, LIST and QUIT only, downloads nothing, uploads "
+            "nothing and never sends SITE commands. A refused anonymous login "
+            "is a result, not a failure."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"port": {"type": "integer", "description": "FTP port, normally 21."}},
+        },
+    },
+    {
+        "name": "run_rpcinfo",
+        "description": (
+            "Lists the RPC programs the portmapper on port 111 advertises "
+            "(rpcinfo -p): nfs, mountd, nlockmgr and the ports they use. "
+            "Read-only. If nmap's default scripts already printed an rpcinfo "
+            "table for port 111 you do not need this."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "run_nfs_enum",
+        "description": (
+            "Lists NFS exports and which clients may mount them (showmount -e). "
+            "Read-only: it mounts nothing. An export open to '*' can be mounted "
+            "from anywhere, which is the finding to explain."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "run_smb_share_list",
+        "description": (
+            "Lists the top level of ONE share over an anonymous null session "
+            "(smbclient -N -c ls): file and folder names, sizes and dates. "
+            "Use it on non-default disk shares that run_smb_enum returned. "
+            "READ-ONLY: nothing is downloaded, so it shows that a file exists, "
+            "never what is inside it. Default shares (IPC$, print$, ADMIN$, "
+            "NETLOGON, SYSVOL) are refused."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "share": {"type": "string",
+                          "description": "Share name exactly as run_smb_enum listed it."},
+            },
+            "required": ["share"],
+        },
+    },
+    {
         "name": "fetch_page",
         "description": (
             "Fetch one page and read it: status, headers, title, HTML comments, "
@@ -417,6 +476,14 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_smb_enum(target)
     if name == "run_ldap_enum":
         return recon.run_ldap_enum(target, base_dn=tool_input.get("base_dn", ""))
+    if name == "run_ftp_enum":
+        return recon.run_ftp_enum(target, port=tool_input.get("port", 21))
+    if name == "run_rpcinfo":
+        return recon.run_rpcinfo(target)
+    if name == "run_nfs_enum":
+        return recon.run_nfs_enum(target)
+    if name == "run_smb_share_list":
+        return recon.run_smb_share_list(target, tool_input.get("share", ""))
     if name == "searchsploit_lookup":
         return recon.searchsploit_lookup(tool_input.get("query", ""))
     raise ValueError(f"Unknown tool: {name}")
@@ -799,6 +866,10 @@ def main():
         print(console.note(
             f"{len(summary['from_prior'])} check(s) were satisfied by an earlier "
             f"session, not by this run"))
+    if summary.get("uncovered"):
+        print(console.note(
+            f"{len(summary['uncovered'])} open port(s) UNCOVERED: no tool here "
+            f"examines them, so look at them by hand"))
     if gate_returned:
         # Said even when the session went on to complete: the exit code alone
         # would hide that the model first tried to stop early.

@@ -22,6 +22,7 @@ New in v0.2.0: run_ffuf (dir + virtual-host fuzzing) and run_dns_enum
 and both still pass through the same assert_authorized() gate.
 """
 
+import ftplib
 import shlex
 import shutil
 import ssl
@@ -709,3 +710,117 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
         "timed_out": False,
         "parsed": parsers.parse_ldap_enum(body),
     }
+
+
+# --------------------------------------------------------------------------- #
+# footprinting: FTP, NFS, RPC, SMB share contents (v1.5.0)
+#
+# The HTB Footprinting module's first pass on each of these services, and no
+# further. Each one reads; none writes, downloads, mounts or sends a command
+# that changes server state. In particular the FTP wrapper sends USER, PASS,
+# PASV, LIST and QUIT and nothing else: no RETR, no STOR, and never SITE, which
+# is where the ProFTPD mod_copy bug lives. Finding that is the operator's job.
+# --------------------------------------------------------------------------- #
+FTP_TIMEOUT = 20
+# The anonymous account defined by RFC 1635. It is a published public login,
+# the FTP equivalent of the SMB null session, not a guessed credential: there
+# is no parameter to supply any other name or password.
+FTP_ANON_USER = "anonymous"
+FTP_ANON_PASS = "anonymous@example.com"
+NFS_TIMEOUT = 30
+
+
+def run_ftp_enum(target: str, port: int = 21, _ftp_class=ftplib.FTP) -> dict:
+    """
+    Read the FTP banner, try the anonymous login, and if it is accepted list
+    the top-level directory. A refused anonymous login is a result: the
+    server is configured correctly on that point.
+    """
+    assert_authorized(target)
+    port = validate_web_port(port)
+    lines = [f"### connect {target}:{port}"]
+    parsed = {"banner": "", "anonymous_login": False, "login_reply": "",
+              "listing": [], "error": ""}
+    ftp = _ftp_class()
+    try:
+        banner = ftp.connect(target, port, timeout=FTP_TIMEOUT)
+        parsed["banner"] = str(banner)[:300]
+        lines.append(parsed["banner"])
+        try:
+            reply = ftp.login(FTP_ANON_USER, FTP_ANON_PASS)
+            parsed["anonymous_login"] = True
+            parsed["login_reply"] = str(reply)[:300]
+            lines.append(f"### anonymous login\n{parsed['login_reply']}")
+            raw = []
+            ftp.set_pasv(True)
+            ftp.retrlines("LIST", lambda line: raw.append(line) if len(raw) < 200 else None)
+            parsed["listing"] = parsers.parse_ftp_listing(raw)
+            lines.append("### LIST /\n" + "\n".join(raw[:200]))
+        except ftplib.error_perm as e:
+            parsed["login_reply"] = str(e)[:300]
+            lines.append(f"### anonymous login\nrefused: {parsed['login_reply']}")
+    except (OSError, EOFError, ftplib.Error) as e:
+        parsed["error"] = f"{type(e).__name__}: {e}"[:300]
+        lines.append(f"### error\n{parsed['error']}")
+    finally:
+        try:
+            ftp.quit()
+        except Exception:  # noqa: BLE001
+            try:
+                ftp.close()
+            except Exception:  # noqa: BLE001
+                pass
+    parsed["listing_count"] = len(parsed["listing"])
+    body = "\n".join(lines)
+    return {
+        "command": f"FTP {target}:{port} banner, anonymous login, LIST",
+        "returncode": 1 if parsed["error"] else 0,
+        "stdout": body[-MAX_OUTPUT_CHARS:],
+        "stderr": parsed["error"],
+        "timed_out": "timed out" in parsed["error"].lower(),
+        "parsed": parsed,
+    }
+
+
+def run_nfs_enum(target: str) -> dict:
+    """List NFS exports with showmount -e. Mounts nothing."""
+    assert_authorized(target)
+    binary = _require_binary("showmount", "nfs-common")
+    r = _run([binary, "-e", target], timeout=NFS_TIMEOUT)
+    text = f"{r.get('stdout') or ''}\n{r.get('stderr') or ''}"
+    r["parsed"] = parsers.parse_showmount(text)
+    return r
+
+
+def run_rpcinfo(target: str) -> dict:
+    """List the RPC programs the portmapper advertises (rpcinfo -p)."""
+    assert_authorized(target)
+    binary = _require_binary("rpcinfo", "rpcbind")
+    r = _run([binary, "-p", target], timeout=NFS_TIMEOUT)
+    r["parsed"] = parsers.parse_rpcinfo(r.get("stdout") or "")
+    return r
+
+
+def run_smb_share_list(target: str, share: str) -> dict:
+    """
+    List the top level of one share over a null session. Names and sizes
+    only: `-c ls` is the only command sent, so nothing is downloaded.
+    """
+    assert_authorized(target)
+    share = (share or "").strip()
+    if not parsers.is_listable_share(share):
+        return {
+            "command": f"smbclient //{target}/<share> -N -c ls",
+            "returncode": None,
+            "stdout": "",
+            "stderr": (f"Refused share name {share[:80]!r}: it must be a plain share "
+                       f"name from run_smb_enum, and not a default share "
+                       f"({', '.join(sorted(parsers.SMB_DEFAULT_SHARES))})."),
+            "timed_out": False,
+            "parsed": None,
+        }
+    smb = _require_binary("smbclient", "smbclient")
+    r = _run([smb, f"//{target}/{share}", "-N", "-c", "ls"], timeout=SMB_TIMEOUT)
+    text = f"{r.get('stdout') or ''}\n{r.get('stderr') or ''}"
+    r["parsed"] = {**parsers.parse_smb_ls(text), "share": share}
+    return r
