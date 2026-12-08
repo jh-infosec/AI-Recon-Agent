@@ -162,6 +162,32 @@ RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rq
 MAX_SHARE_CHECKS = 5
 
 
+_DNS_RANK = {"blocked": 0, "partial": 1, "ok": 2}
+
+
+def best_dns_outcome(*outcomes: str) -> str:
+    good = [o for o in outcomes if o in _DNS_RANK]
+    return max(good, key=_DNS_RANK.get) if good else ""
+
+
+def _dns_outcome(tool_input: dict, parsed: dict) -> str:
+    """
+    What a run_dns_enum call actually established. A PTR lookup alone never
+    asks for the zone, and a zone transfer that timed out never got an
+    answer, so neither is "enumerated".
+    """
+    queries = parsed.get("queries")
+    if not isinstance(queries, list):
+        # A result from before v1.5.1 has no per-query record. Judge it by
+        # whether a domain was asked for, which is when the AXFR ran.
+        return "ok" if str(tool_input.get("domain") or "").strip() else "partial"
+    axfr = [q for q in queries if isinstance(q, dict) and "AXFR" in str(q.get("label"))]
+    if axfr:
+        return "ok" if any(q.get("answered") for q in axfr) else "blocked"
+    answered = any(isinstance(q, dict) and q.get("answered") for q in queries)
+    return "partial" if answered else "blocked"
+
+
 def best_service_outcome(*outcomes: str) -> str:
     good = [o for o in outcomes if o in _SERVICE_RANK]
     return max(good, key=_SERVICE_RANK.get) if good else ""
@@ -189,14 +215,24 @@ def _nfs_outcome(parsed: dict) -> str:
     return "blocked"
 
 
-def _share_outcome(parsed: dict) -> str:
+def _share_outcome(parsed: dict, result: dict = None) -> str:
+    """
+    Until v1.5.1 anything that was not entries, a denial or a recognised
+    network error counted as "answered, and empty". A timeout ("Timed out
+    after 30s" on stderr) and a share that does not exist
+    (NT_STATUS_BAD_NETWORK_NAME) both landed there and passed the check.
+    An empty share is only believed when smbclient exited 0 in time.
+    """
+    result = result or {}
     if parsed.get("entries"):
         return "ok"
     if parsed.get("denied"):
         return "refused"
-    if parsed.get("unreachable") or parsed.get("parse_error"):
+    if result.get("timed_out") or parsed.get("unreachable") or parsed.get("parse_error"):
         return "blocked"
-    return "ok"   # answered, and the share is empty
+    if result.get("returncode") == 0:
+        return "ok"   # answered, and the share is empty
+    return "blocked"
 
 
 def best_ad_outcome(*outcomes: str) -> str:
@@ -346,6 +382,10 @@ class AttackSurface:
     prior_enumerated: set = field(default_factory=set)
     prior_vhost_fuzzed: set = field(default_factory=set)
     prior_dns_enumerated: bool = False
+    # v1.5.1: "ok" (a zone transfer was asked and answered) | "partial" (only
+    # the reverse lookup ran) | "blocked" (no answer). Only "ok" satisfies.
+    dns_outcome: str = ""
+    prior_dns_outcome: str = ""
     prior_smb_outcome: str = ""
     prior_ldap_outcome: str = ""
     prior_enum_outcome: dict = field(default_factory=dict)
@@ -447,7 +487,9 @@ class AttackSurface:
                 self._note_root_hits(port, parsed)
 
         elif tool_name == "run_dns_enum":
-            self.dns_enumerated = True
+            self.dns_outcome = best_dns_outcome(
+                self.dns_outcome, _dns_outcome(tool_input, parsed))
+            self.dns_enumerated = self.dns_outcome == "ok"
             self._add_hostnames(parsed)
 
         elif tool_name == "run_smb_enum":
@@ -489,7 +531,7 @@ class AttackSurface:
             # asked the target nothing and so records nothing.
             share = str((parsed or {}).get("share") or "")
             if share:
-                self._record_service(f"share:{share}", _share_outcome(parsed))
+                self._record_service(f"share:{share}", _share_outcome(parsed, result))
 
         elif tool_name == "run_ldap_enum":
             if parsed.get("entries"):
@@ -558,7 +600,11 @@ class AttackSurface:
             d for d in actions.get("vhost_fuzzed", [])
             if isinstance(d, str) and is_vhost_candidate(d)
         }
-        self.prior_dns_enumerated = bool(actions.get("dns_enumerated"))
+        # Only an outcome counts. A snapshot from before v1.5.1 stored
+        # dns_enumerated=True for any call, PTR-only and timed-out ones
+        # included, so it is re-verified rather than trusted.
+        self.prior_dns_outcome = best_dns_outcome(str(actions.get("dns_outcome") or ""))
+        self.prior_dns_enumerated = self.prior_dns_outcome == "ok"
         self.prior_smb_outcome = best_ad_outcome(str(actions.get("smb_outcome") or ""))
         self.prior_ldap_outcome = best_ad_outcome(str(actions.get("ldap_outcome") or ""))
         for port, outcome in (actions.get("enum_outcome") or {}).items():
@@ -638,6 +684,7 @@ class AttackSurface:
             "web_ports": sorted(self.web_ports),
             "hostnames": sorted(self.hostnames),
             "dns_open": self.dns_open,
+            "dns_outcome": self.dns_outcome,
             "non_content_http": {str(k): v for k, v in sorted(self.non_content_http.items())},
             "paths": {
                 str(port): dict(sorted(found.items()))
@@ -821,14 +868,7 @@ def coverage(surface: AttackSurface) -> list:
         )
 
     if surface.dns_open:
-        checks.append(_did(
-            "DNS service enumerated",
-            surface.dns_enumerated,
-            surface.prior_dns_enumerated,
-            "dns enumeration ran",
-            "port 53 is open but no zone transfer or record lookup was attempted",
-            surface.prior_timestamp,
-        ))
+        checks.append(_dns_check(surface))
 
     # A Windows host with SMB or LDAP exposed and no attempt made against
     # either is a real gap: on a domain controller that is where the surface
@@ -1079,6 +1119,31 @@ def _did(name: str, now: bool, prior: bool, done_detail: str, missing_detail: st
         return Check(name, True, f"{done_detail} in a previous session{stamp}",
                      from_prior=True, state="prior")
     return Check(name, False, missing_detail, state="miss")
+
+
+def _dns_check(surface: "AttackSurface") -> Check:
+    name = "DNS service enumerated"
+    if surface.dns_outcome == "ok":
+        return Check(name, True, "a zone transfer was attempted and the server answered",
+                     state="pass")
+    if surface.prior_dns_outcome == "ok":
+        stamp = f" ({surface.prior_timestamp})" if surface.prior_timestamp else ""
+        return Check(name, True, "a zone transfer was attempted and the server answered "
+                     f"in a previous session{stamp}", from_prior=True, state="prior")
+    if surface.dns_outcome == "blocked":
+        return Check(name, False, "dig ran but the DNS server never answered (timed out "
+                     "or unreachable)", state="blocked")
+    if surface.dns_outcome == "partial":
+        if surface.hostnames:
+            # A domain is known, so the model can fix this: hand it back.
+            return Check(name, False, "only a reverse (PTR) lookup ran; run_dns_enum "
+                         "again with a domain to try a zone transfer and record lookups",
+                         state="miss")
+        return Check(name, False, "only a reverse (PTR) lookup ran because no domain is "
+                     "known yet, so no zone transfer was tried", state="partial")
+    return Check(name, False,
+                 "port 53 is open but no zone transfer or record lookup was attempted",
+                 state="miss")
 
 
 def _vhost_detail(host: str, fuzzed: set) -> str:

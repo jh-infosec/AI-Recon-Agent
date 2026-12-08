@@ -336,7 +336,7 @@ anything. The test suite concentrates on the two boundaries - the allowlist gate
 
 ## Choosing a model
 
-`agent.py` uses `MODEL = "claude-sonnet-5"` - the sweet spot of agentic
+`agent.py` uses `MODEL = "claude-sonnet-5-5"` - the sweet spot of agentic
 tool-use quality and cost, which matters because each session fires many
 tool-use turns. Swap to `claude-opus-5` for heavier reasoning per step if
 you don't mind the cost. Verify current model IDs at

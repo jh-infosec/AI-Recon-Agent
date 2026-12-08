@@ -391,7 +391,10 @@ def _actions(tool_calls, surface=None) -> dict:
            "fingerprint_outcome": _outcome_map(surface.get("fingerprint_outcome")),
            "smb_outcome": _ad_outcome(surface.get("smb_outcome")),
            "ldap_outcome": _ad_outcome(surface.get("ldap_outcome")),
-           "service_outcome": _service_outcome_map(surface.get("service_outcome"))}
+           "service_outcome": _service_outcome_map(surface.get("service_outcome")),
+           "dns_outcome": (surface.get("dns_outcome")
+                           if surface.get("dns_outcome") in ("ok", "partial", "blocked")
+                           else "")}
     if not isinstance(tool_calls, list):
         return out
     for call in tool_calls[:MAX_LIST]:
@@ -415,7 +418,8 @@ def _actions(tool_calls, surface=None) -> dict:
             else:
                 out["enumerated"].append(port)
         elif tool == "run_dns_enum":
-            out["dns_enumerated"] = True
+            # Kept for older readers; v1.5.1 seeds only from dns_outcome.
+            out["dns_enumerated"] = out["dns_outcome"] == "ok"
     out["vhost_fuzzed"] = [d for d in out["vhost_fuzzed"] if is_vhost_candidate(d)]
     out["fingerprinted"] = sorted(set(p for p in out["fingerprinted"] if 0 < p <= 65535))
     out["enumerated"] = sorted(set(p for p in out["enumerated"] if 0 < p <= 65535))

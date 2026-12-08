@@ -123,6 +123,22 @@ def _load_allowlist():
     return allowlist
 
 
+def url_host(host: str) -> str:
+    """
+    The host as it must appear inside a URL. An IPv6 address passes
+    validate_host_format and the allowlist, but `http://fe80::1:80` is not a
+    URL: RFC 3986 needs brackets, `http://[fe80::1]:80`. Every URL built from
+    a target goes through here (v1.5.1).
+    """
+    host = (host or "").strip()
+    try:
+        if ipaddress.ip_address(host).version == 6:
+            return f"[{host}]"
+    except ValueError:
+        pass
+    return host
+
+
 def validate_host_format(host: str) -> str:
     """Raise if `host` isn't a plausible IPv4/IPv6 address or hostname."""
     host = host.strip()

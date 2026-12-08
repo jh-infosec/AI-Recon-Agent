@@ -22,9 +22,12 @@ No network. No shell. Pure file IO + parsing.
 
 import os
 import re
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+
+import regex
 
 import logtime
 
@@ -84,10 +87,54 @@ def _safe_path(workspace: str, source: str) -> Path:
     return candidate
 
 
-def _read_text(path: Path) -> str:
-    # errors='replace' so a stray non-UTF-8 byte in a log never crashes the hunt.
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return f.read()
+# The two summaries read every line of a file, and until v1.5.1 they read it
+# into memory first (f.read()), so a multi-gigabyte log could exhaust RAM
+# before the output cap ever applied. They now stream, and stop at these
+# bounds with a notice saying so. The lab logs are ~17k lines; these leave
+# two orders of magnitude of headroom.
+MAX_SUMMARY_LINES = 1_000_000
+MAX_SUMMARY_LINE_CHARS = 8192   # one line with no newline cannot be a whole file
+MAX_KEPT = 500                  # per list of examples kept for the output
+
+
+class _LineStream:
+    """
+    Iterate a log file line by line under the summary bounds. `.truncated`
+    says whether the bounds stopped it, and `.notice()` says so in words.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.read = 0
+        self.truncated = False
+
+    def __iter__(self):
+        with open(self.path, encoding="utf-8", errors="replace") as f:
+            while True:
+                line = f.readline(MAX_SUMMARY_LINE_CHARS)
+                if not line:
+                    return
+                if not line.endswith("\n"):
+                    # Over-long line: keep its head, skip the rest of it
+                    # without holding it in memory.
+                    while True:
+                        rest = f.readline(MAX_SUMMARY_LINE_CHARS)
+                        if not rest or rest.endswith("\n"):
+                            break
+                if self.read >= MAX_SUMMARY_LINES:
+                    self.truncated = True
+                    return
+                self.read += 1
+                yield line.rstrip("\r\n")
+
+    def notice(self) -> str:
+        if not self.truncated:
+            return ""
+        return (f"!! TRUNCATED: only the first {self.read:,} lines of this file were "
+                f"read (limit {MAX_SUMMARY_LINES:,}). Counts below cover those lines "
+                f"only. Use search or timeline to look further in.")
+
+
 
 
 # --------------------------------------------------------------------------- #
@@ -194,6 +241,14 @@ class UnsafePatternError(RuntimeError):
     pass
 
 
+# The hard bound. Python's `re` cannot be interrupted, so the model's pattern
+# runs on the third-party `regex` engine, whose search takes a timeout. The
+# shape screen below stays as a fast, clear refusal for the obvious cases,
+# but it is no longer what keeps the hunt alive: `(a|aa)+$` gets past it, and
+# against a long line of a's that fails to match it backtracks exponentially.
+SEARCH_BUDGET_S = 5.0
+
+
 # A quantified group whose body is itself quantified - (a+)+, (a*)*, ([a-z]+)*
 # and friends - is the shape that makes backtracking exponential. So is an
 # alternation of equivalent branches, (x|x)*.
@@ -212,6 +267,10 @@ def check_pattern(pattern: str) -> None:
     hangs the process. The v0.3.1 regression test missed it because it used a
     pattern that SUCCEEDS, and catastrophic backtracking only happens when a
     match fails.
+
+    Since v1.5.1 the hard bound is SEARCH_BUDGET_S, enforced by the `regex`
+    engine's timeout in search(). What follows was the reasoning before that;
+    the screen stays because a clear refusal up front beats a timeout.
 
     Be clear about what this is: a screen on pattern shape, not a hard bound
     on execution. Python's `re` has no timeout, `signal.alarm` is Unix-only
@@ -246,7 +305,7 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
         }
     try:
         check_pattern(pattern)
-        rx = re.compile(pattern)
+        rx = regex.compile(pattern)
     except UnsafePatternError as e:
         return {
             "command": f"search(pattern={pattern!r})",
@@ -255,7 +314,7 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
             "stderr": str(e),
             "timed_out": False,
         }
-    except re.error as e:
+    except (re.error, regex.error) as e:
         return {
             "command": f"search(pattern={pattern!r})",
             "returncode": 2,
@@ -266,26 +325,40 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
 
     cap = max(1, min(int(max_matches), MAX_MATCHES))
     hits = []
+    stopped_at = None
+    deadline = time.monotonic() + SEARCH_BUDGET_S
     with open(path, encoding="utf-8", errors="replace") as f:
         for i, line in enumerate(f, start=1):
-            # Truncate BEFORE matching, not after. The pattern is model-supplied
-            # and there is no timeout anywhere on the hunt path (it runs no
-            # subprocess), so a catastrophically backtracking pattern against a
-            # long line would hang the process. Bounding the input bounds the
-            # work; truncating the hit afterwards does not.
+            # Truncate BEFORE matching: it bounds the input, the timeout
+            # bounds the work, and the budget covers the whole file rather
+            # than each line, so a million slow-but-legal lines stop too.
             probe = line[:MAX_LINE_SCAN]
-            if rx.search(probe):
+            remaining = deadline - time.monotonic()
+            try:
+                if remaining <= 0:
+                    raise TimeoutError
+                found = rx.search(probe, timeout=remaining)
+            except TimeoutError:
+                stopped_at = i
+                break
+            if found:
                 hits.append(f"{i}: {probe.rstrip()[:500]}")
                 if len(hits) >= cap:
                     break
 
     body = "\n".join(hits) if hits else "(no matches)"
+    stderr = ""
+    if stopped_at is not None:
+        stderr = (f"Search stopped at line {stopped_at}: the pattern used up its "
+                  f"{SEARCH_BUDGET_S:g}s budget. Matches above are real but the rest "
+                  f"of the file was not searched. Use a simpler, more specific "
+                  f"pattern (anchor it, avoid repeated alternations like (a|aa)+).")
     return {
         "command": f"search({source or path.name}, pattern={pattern!r})",
-        "returncode": 0,
+        "returncode": 0 if stopped_at is None else 3,
         "stdout": body[:MAX_OUTPUT],
-        "stderr": "",
-        "timed_out": False,
+        "stderr": stderr,
+        "timed_out": stopped_at is not None,
     }
 
 
@@ -338,7 +411,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     signature of a brute force that worked.
     """
     path = _safe_path(workspace, source)
-    text = _read_text(path)
+    stream = _LineStream(path)
 
     failed_by_ip: Counter = Counter()
     failed_by_user: Counter = Counter()
@@ -357,7 +430,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     year_epoch = 0
     prev_month = None
 
-    for lineno, line in enumerate(text.splitlines(), start=1):
+    for lineno, line in enumerate(stream, start=1):
         ts = _parse_syslog_ts(line)
         if ts is not None:
             if prev_month is not None and ts[0] < prev_month:
@@ -374,11 +447,12 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             events_by_ip.setdefault(ip, []).append((key, "fail"))
         if m := _RE_ACCEPTED.search(line):
             ip = m.group("ip")
-            accepted.append((m.group("method"), m.group("user"), ip))
+            if len(accepted) < MAX_KEPT:
+                accepted.append((m.group("method"), m.group("user"), ip))
             events_by_ip.setdefault(ip, []).append((key, "success"))
-        if m := _RE_SUDO.search(line):
-            sudo_events.append(f"{m.group('user')} ran {m.group('cmd').strip()}")
-        if m := _RE_NEWUSER.search(line):
+        if (m := _RE_SUDO.search(line)) and len(sudo_events) < MAX_KEPT:
+            sudo_events.append(f"{m.group('user')} ran {m.group('cmd').strip()[:200]}")
+        if (m := _RE_NEWUSER.search(line)) and len(new_users) < MAX_KEPT:
             new_users.append(m.group("user").strip())
 
     # A source is flagged only if it accumulated BRUTE_FORCE_THRESHOLD failures
@@ -433,8 +507,8 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     return {
         "command": f"auth_summary({source or path.name})",
         "returncode": 0,
-        "stdout": "\n".join(lines)[:MAX_OUTPUT],
-        "stderr": "",
+        "stdout": "\n".join(([stream.notice()] if stream.truncated else []) + lines)[:MAX_OUTPUT],
+        "stderr": stream.notice(),
         "timed_out": False,
     }
 
@@ -495,17 +569,18 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
     200 on a probe means it may actually have worked.
     """
     path = _safe_path(workspace, source)
-    text = _read_text(path)
+    stream = _LineStream(path)
 
     by_ip: Counter = Counter()
     by_status: Counter = Counter()
     scanners: set[str] = set()
     suspicious: list[str] = []
+    suspicious_total = 0
     tools_seen: dict = {}
     total = 0
 
     unparsed = 0
-    for line in text.splitlines():
+    for line in stream:
         if not line.strip():
             continue
         m = _RE_ACCESS.match(line)
@@ -535,9 +610,12 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
                 seen["first"] = seen["first"] or stamp
                 seen["last"] = stamp or seen["last"]
                 break
-        if _SCANNER_UA.search(ua):
+        if _SCANNER_UA.search(ua) and len(scanners) < MAX_KEPT:
             scanners.add(f"{ip} ({ua[:60]})")
         if _SUSPICIOUS_PATH.search(path_req):
+            suspicious_total += 1
+            if len(suspicious) >= 50:   # only the first 50 are ever printed
+                continue
             flag = "  <-- HTTP 200!" if m.group("status") == "200" else ""
             suspicious.append(f"{ip} {m.group('method')} {path_req[:120]} [{m.group('status')}]{flag}")
 
@@ -581,7 +659,7 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
         for s in sorted(scanners):
             lines.append(f"  {s}")
     if suspicious:
-        lines.append(f"Suspicious requests ({len(suspicious)}):")
+        lines.append(f"Suspicious requests ({suspicious_total}):")
         for s in suspicious[:50]:
             lines.append(f"  {s}")
     elif total:
@@ -593,8 +671,8 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
     return {
         "command": f"web_log_summary({source or path.name})",
         "returncode": 0,
-        "stdout": "\n".join(lines)[:MAX_OUTPUT],
-        "stderr": "",
+        "stdout": "\n".join(([stream.notice()] if stream.truncated else []) + lines)[:MAX_OUTPUT],
+        "stderr": stream.notice(),
         "timed_out": False,
     }
 

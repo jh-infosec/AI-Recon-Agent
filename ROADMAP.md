@@ -256,6 +256,12 @@ stay that way until a box gives them something to do.
   any open port no tool examines.
 - SMB parser keeps shares with empty comments and reports share paths.
 
+## v1.5.1 - review fixes (shipped)
+
+- Six findings from an outside review: DNS and SMB share outcomes, a hard
+  regex budget, untrusted logs in the hunt prompt, streaming summaries, IPv6
+  URLs. Model moved to Sonnet 5.5.
+
 ## v1.6.0 - next
 
 - ~~A run to confirm v1.1.0 and v1.2.0 live~~: done on 2026-10-27 (hunt 6 of 6

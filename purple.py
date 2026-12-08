@@ -54,7 +54,7 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_INCOMPLETE = 3
 
-MODEL = "claude-sonnet-5"
+MODEL = "claude-sonnet-5-5"
 MAX_TOKENS = 8192
 # Forced finish_purple calls. One to answer, one to fix a structural problem,
 # one to fix unverified quotes; anything past that is a model that will not.

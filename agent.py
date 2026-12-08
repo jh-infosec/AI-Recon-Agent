@@ -64,12 +64,12 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_INCOMPLETE = 3
 
-# Sonnet 5 is the sweet spot here: frontier agentic/tool-use quality at
+# Sonnet 5.5 is the sweet spot here: frontier agentic/tool-use quality at
 # Sonnet pricing, which matters because each session fires many tool-use
 # turns. Swap to "claude-opus-5" if you want heavier reasoning per step and
 # don't mind the cost. Verify current model IDs at
 # https://docs.claude.com/en/docs/about-claude/models/overview
-MODEL = "claude-sonnet-5"
+MODEL = "claude-sonnet-5-5"
 MAX_TURNS = 16
 
 # 2048 proved too tight in practice: a detailed analysis turn hit the ceiling

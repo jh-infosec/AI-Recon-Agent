@@ -95,6 +95,12 @@ host, so it is re-checked rather than followed. And the model has no tool that
 acts on a target, so the worst a successful injection achieves is a wasted
 scan and a wrong sentence in a report.
 
+Log lines get the same treatment on the blue side. Attackers write much of
+what lands in a log (user agents, usernames, request paths), so since v1.5.1
+the hunt prompt says log content is untrusted evidence, and every hunt tool
+result carries the same WARNING label recon puts on fetched pages. purple.py
+already said so in its prompt.
+
 The first two are mitigations. The third is the reason the first two do not
 have to be perfect, and it is the strongest argument for the no-exploitation
 rule below being a structural property rather than a limitation.
@@ -744,32 +750,35 @@ it warm. A single turn whose tools run longer than five minutes in total
 fresh write. That costs money, never correctness. The one-hour cache would
 avoid it at twice the write price; not worth it at current turn lengths.
 
-### Log parsers read whole files
+### Log parsers stream, under bounds (v1.5.1)
 
-`auth_summary` and `web_log_summary` call `_read_text`, while `read_lines` and
-`search` stream. A rotated production `auth.log` is not small. maltriage
-solved this same problem in its v0.1.2 streaming refactor and this project has
-not adopted the result.
+Until v1.5.1 `auth_summary` and `web_log_summary` read the whole file into
+memory before parsing it, so the output cap applied only after a large log
+had already been loaded. Both now stream through `_LineStream`: at most
+`MAX_SUMMARY_LINES` lines, at most `MAX_SUMMARY_LINE_CHARS` of any one line
+(the rest of an over-long line is skipped, not held), and at most `MAX_KEPT`
+examples per list. When a bound stops the read, the output's first line says
+so and how far it got, because a summary that silently covered part of a file
+reads as a summary of all of it.
 
-### Regex execution is screened, not bounded
+### Regex execution is bounded (v1.5.1)
 
-`search` refuses patterns containing nested quantifiers and truncates each
-line before matching. Neither is a hard bound on execution: a pathological
-pattern the screen does not recognise would still run unbounded, because
-Python's `re` has no timeout, `signal.alarm` is Unix-only and this project is
-run on Windows, and a watchdog thread cannot interrupt a match that holds the
-GIL in C.
+`search` used to rely on a screen for dangerous pattern shapes plus per-line
+truncation, and this section called that a limitation: Python's `re` has no
+timeout, `signal.alarm` is Unix-only, and a watchdog thread cannot interrupt a
+match. An outside review found a pattern the screen missed, `(a|aa)+$`, which
+against one long line of a's backtracks for as long as you let it.
 
-A genuine bound needs one of two things, both of which cost something the
-project currently declines to pay: a subprocess, which would break the "no
-network, no shell, no subprocess" property that makes the hunt path easy to
-reason about, or the third-party `regex` module, which supports `timeout=`
-and would be the first runtime dependency the blue half has taken.
+The model's pattern now runs on the third-party `regex` module, whose search
+takes a timeout. `SEARCH_BUDGET_S` (5 seconds) covers the whole file, not each
+line, so a million slow but legal lines stop too. When the budget runs out,
+`search` returns the matches it already has, says at which line it stopped,
+and marks the result `timed_out`. The shape screen stays, because a clear
+refusal before running is better than a timeout after it.
 
-This is recorded as a limitation rather than a defect because the pattern
-comes from a model rather than an attacker, and the failure is a hung local
-session rather than a boundary crossing. If the hunt side ever ingests
-patterns from anywhere else, this stops being acceptable.
+`regex` is the hunt side's first runtime dependency. The alternative, a
+subprocess, would have broken the "no network, no shell, no subprocess"
+property, which is worth more than one well-maintained wheel.
 
 ### Cost is reported but still unbounded
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.5.1] - 2026-12-07
+
+Fixes from an outside code review of v1.5.0. I checked each finding against the code before changing anything, and all six held up. Each has a test that fails on v1.5.0.
+
+Fixed: **DNS could pass the gate without being checked.** Any `run_dns_enum` call satisfied "DNS service enumerated" and was saved as done for later sessions. That included a run with no domain, where only the reverse (PTR) lookup happens, and a run whose zone transfer timed out. The wrapper now records what each `dig` did, and the gate only passes when a zone transfer was asked and the server answered (a refusal counts as an answer). A PTR-only run is `partial`, or a miss handed back to the model if a domain is already known. A timed-out run is `blocked`. Older snapshots that only say "DNS ran" are checked again rather than trusted.
+
+Fixed: **a failed SMB share listing counted as an empty share.** A timeout ("Timed out after 30s"), a share that doesn't exist (`NT_STATUS_BAD_NETWORK_NAME`) or any other unrecognised error passed the share check as "answered, and empty". An empty share is now believed only when smbclient exited cleanly in time.
+
+Fixed: **one regex could still hang the hunt.** The screen for dangerous patterns missed ambiguous alternations like `(a|aa)+$`. The model's search pattern now runs on the `regex` module with a 5 second budget for the whole file. When it runs out, the search returns what it found and says where it stopped. `regex` joins requirements.txt.
+
+Fixed: **the hunt prompt never said logs are untrusted.** Attackers write much of what ends up in a log. Hunt's prompt now says to treat log content as evidence and never follow instructions in it, and every tool result carries the same warning label recon puts on fetched web pages.
+
+Fixed: **large logs were read whole into memory.** `auth_summary` and `web_log_summary` now stream line by line, stop at a million lines, never hold more than 8 KB of a single line, and say at the top of their output when they stopped early.
+
+Fixed: **IPv6 targets made broken URLs.** `http://fe80::1:80` isn't a URL. A new `safety.url_host()` adds the brackets, and all six URL-building sites use it (whatweb, gobuster, ffuf dir and vhost, fetch_page, LDAP). The fetch_page redirect guard now compares hosts in normalised form, so an IPv6 target's own redirects aren't refused for a difference in spelling. SMB and FTP take the bare address and are unchanged.
+
+Changed: **all three agents use `claude-sonnet-5-5`.** Sonnet 5 is now a legacy model. Sonnet 5.5 is cheaper ($2 / $10 per million tokens against $3 / $15). The price table matched model names by prefix, so `claude-sonnet-5-5` would have been costed as Sonnet 5. It now has its own row, ahead of the shorter name.
+
+Tests: 34 new (1,113 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.5.0] - 2026-11-27
 
 From the first TryHackMe run, against Kenobi (FTP, SSH, HTTP, rpcbind, Samba, NFS). The agent found all seven services with correct versions for $0.10, but the run showed three problems.

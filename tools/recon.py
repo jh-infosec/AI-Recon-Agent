@@ -23,6 +23,7 @@ and both still pass through the same assert_authorized() gate.
 """
 
 import ftplib
+import ipaddress
 import shlex
 import shutil
 import ssl
@@ -40,6 +41,7 @@ from safety import (
     NotAuthorizedError,
     assert_authorized,
     resolve_wordlist,
+    url_host,
     validate_extensions,
     validate_host_format,
     validate_ldap_base_dn,
@@ -171,7 +173,7 @@ def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:
     binary = _require_binary("whatweb", "whatweb")
 
     scheme = "https" if https else "http"
-    url = f"{scheme}://{target}:{port}"
+    url = f"{scheme}://{url_host(target)}:{port}"
 
     with tempfile.TemporaryDirectory() as td:
         logfile = Path(td) / "whatweb.json"
@@ -214,7 +216,7 @@ def run_gobuster(
 
     binary = _require_binary("gobuster", "gobuster")
     scheme = "https" if https else "http"
-    url = f"{scheme}://{target}:{port}{base}"
+    url = f"{scheme}://{url_host(target)}:{port}{base}"
     # No -q. Quiet mode suppresses gobuster's own diagnostics, and those are
     # exactly what is needed when it returns nothing: it exits early and says
     # why (wildcard responses, connection errors, a status-code filter that
@@ -286,7 +288,7 @@ def run_ffuf(
             return _refused_wordlist_result("ffuf (vhost)", e)
 
         binary = _require_binary("ffuf", "ffuf")
-        url = f"{scheme}://{target}:{port}/"
+        url = f"{scheme}://{url_host(target)}:{port}/"
         host_header = f"Host: FUZZ.{domain}"
         with tempfile.TemporaryDirectory() as td:
             outfile = Path(td) / "ffuf.json"
@@ -319,7 +321,7 @@ def run_ffuf(
         return _refused_wordlist_result("ffuf (dir)", e)
 
     binary = _require_binary("ffuf", "ffuf")
-    url = f"{scheme}://{target}:{port}{base}/FUZZ"
+    url = f"{scheme}://{url_host(target)}:{port}{base}/FUZZ"
     with tempfile.TemporaryDirectory() as td:
         outfile = Path(td) / "ffuf.json"
         cmd = [
@@ -384,10 +386,20 @@ def run_dns_enum(target: str, domain: str = "") -> dict:
     combined_stdout = []
     combined_stderr = []
     rc_final = 0
+    # What each dig actually did. Until v1.5.1 the gate counted any call as
+    # "DNS enumerated", including a PTR-only run with no domain and one whose
+    # zone transfer timed out. dig exits 0 when the server answered (even to
+    # refuse) and non-zero when nothing came back.
+    queries = []
 
     def _do(label, args, timeout=30):
         nonlocal rc_final
         r = _run([binary, *args], timeout=timeout)
+        queries.append({
+            "label": label,
+            "timed_out": bool(r.get("timed_out")),
+            "answered": (not r.get("timed_out")) and r.get("returncode") == 0,
+        })
         # No "$ " prefix here: console.command() adds one when it prints, and
         # the report renders these as commands too. Doubling it produced "$ $ dig".
         sections.append(r["command"])
@@ -419,8 +431,8 @@ def run_dns_enum(target: str, domain: str = "") -> dict:
         "returncode": rc_final,
         "stdout": body[-20000:],
         "stderr": "\n".join(combined_stderr)[-4000:],
-        "timed_out": False,
-        "parsed": parsers.parse_dig(body),
+        "timed_out": any(q["timed_out"] for q in queries),
+        "parsed": {**parsers.parse_dig(body), "domain": domain, "queries": queries},
     }
 
 
@@ -471,13 +483,21 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         host = urllib.parse.urlparse(newurl).hostname
-        if host and host != self.allowed_host:
+        if host and not _same_host(host, self.allowed_host):
             raise urllib.error.HTTPError(
                 newurl, code,
                 f"refused redirect to '{host}', which is not the authorized target",
                 headers, fp,
             )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _same_host(a: str, b: str) -> bool:
+    """Host equality that survives urlparse lowercasing and IPv6 spellings."""
+    try:
+        return ipaddress.ip_address(a) == ipaddress.ip_address(b)
+    except ValueError:
+        return a.strip().lower().rstrip(".") == b.strip().lower().rstrip(".")
 
 
 def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/") -> dict:
@@ -506,7 +526,7 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     path = validate_url_path(path)
 
     scheme = "https" if https else "http"
-    url = f"{scheme}://{target}:{port}{path}"
+    url = f"{scheme}://{url_host(target)}:{port}{path}"
 
     # Certificate verification is deliberately off. Lab boxes serve self-signed
     # certificates as a matter of course - a live run failed on
@@ -682,7 +702,7 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
         if r.get("returncode"):
             rc_final = r["returncode"]
 
-    url = f"ldap://{target}"
+    url = f"ldap://{url_host(target)}"
     # -x is a SIMPLE bind with no credentials, which with no -D and no -w is an
     # anonymous bind. There is no option here to supply a DN or a password.
     _do("rootDSE", [binary, "-x", "-LLL", "-H", url, "-s", "base", "-b", "",

@@ -33,7 +33,11 @@ import os
 from dataclasses import dataclass, field
 
 # Dollars per million tokens (input, output). Estimates - see module docstring.
+# Matched by prefix in order, so a longer ID must come before any ID it
+# starts with: "claude-sonnet-5-5" would otherwise match "claude-sonnet-5"
+# and be priced at Sonnet 5's higher rate.
 PRICES = {
+    "claude-sonnet-5-5": (2.00, 10.00),
     "claude-opus-5": (5.00, 25.00),
     "claude-sonnet-5": (3.00, 15.00),
     "claude-haiku-4-5": (1.00, 5.00),
