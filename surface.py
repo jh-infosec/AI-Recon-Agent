@@ -354,6 +354,7 @@ class AttackSurface:
     # for reports from before the scan recorded it.
     scan_scope: str = ""
     scan_note: str = ""
+    guessed: set = field(default_factory=set)   # ports nmap only guessed a name for
     filtered_ports: set = field(default_factory=set)
     rsync_ports: set = field(default_factory=set)
     redis_ports: set = field(default_factory=set)
@@ -448,6 +449,7 @@ class AttackSurface:
                         x for x in (svc, p.get("product"), p.get("version")) if x
                     )
                     self.services[port] = label or svc
+                    (self.guessed.add if p.get("guess") else self.guessed.discard)(port)
                     is_web, why = is_content_web_service(port, svc, p.get("product") or "")
                     if is_web:
                         self.web_ports[port] = (
@@ -597,6 +599,9 @@ class AttackSurface:
             self.ldap_outcome = best_ad_outcome(self.ldap_outcome, new)
             dn = (parsed.get("root_dse") or {}).get("defaultNamingContext") or [""]
             dn = dn[0] if isinstance(dn, list) and dn else ""
+            if not dn:   # OpenLDAP has naming contexts but no default one
+                dn = next((c for c in parsed.get("naming_contexts") or []
+                           if not c.lower().startswith("cn=")), "")
             if dn and not self.ldap_base_dn:
                 try:
                     self.ldap_base_dn = validate_ldap_base_dn(dn)
@@ -1147,6 +1152,8 @@ def _uncovered_checks(surface: "AttackSurface") -> list:
     out = []
     for port in sorted(set(surface.open_ports) - _claimed_ports(surface)):
         label = _SAFE_LABEL.sub("", surface.services.get(port, "") or "")[:60].strip()
+        if label and port in surface.guessed:
+            label = f"something nmap could not identify (usually {label})"
         out.append(Check(
             f"Service on port {port} examined", False,
             f"{label or 'an unidentified service'} is open but no tool in this agent "

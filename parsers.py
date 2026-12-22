@@ -101,6 +101,11 @@ def parse_nmap_xml(xml_text: str) -> dict:
                 "tunnel": svc.get("tunnel") if svc is not None else None,
                 "scripts": scripts,
             }
+            # nmap prints "mysql?" when nothing identified the service and the
+            # name is only what usually runs on that port. The XML says so in
+            # `method`, which was being ignored, so a guess read as a fact.
+            if svc is not None and svc.get("method") == "table" and svc.get("name"):
+                prec["guess"] = True
             entry["ports"].append(prec)
             if state == "open" and portid not in out["open_ports"]:
                 out["open_ports"].append(portid)
@@ -226,6 +231,8 @@ def _nmap_view(parsed: dict, script_chars: int | None) -> dict:
                 entry["extrainfo"] = p["extrainfo"]
             if p.get("tunnel"):
                 entry["tunnel"] = p["tunnel"]
+            if p.get("guess"):
+                entry["service_is_a_guess_from_the_port_number"] = True
             scripts = p.get("scripts") or {}
             if scripts and script_chars:
                 entry["scripts"] = {
@@ -463,7 +470,7 @@ def parse_ffuf_json(json_text: str) -> dict:
         return {**out, "parse_error": "empty ffuf output"}
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:
         return {**out, "parse_error": f"ffuf JSON did not parse: {e}"}
     if not isinstance(data, dict):
         return {**out, "parse_error": "ffuf JSON was not an object"}
@@ -626,7 +633,11 @@ def parse_gobuster(text: str) -> dict:
     """
     out = {"results": [], "count": 0}
     unreadable = 0
-    for line in (text or "").splitlines():
+    # gobuster 3.6, which Ubuntu ships, erases its progress line with "\x1b[2K"
+    # and prints the result on the same line even when it isn't writing to a
+    # terminal. The code ended up inside every path, so nothing matched later.
+    text = _ANSI.sub("", text or "")
+    for line in text.splitlines():
         stripped = line.strip()
         m = _GOBUSTER_LINE.match(stripped)
         if not m:
@@ -693,14 +704,14 @@ def parse_whatweb_json(json_text: str) -> dict:
     try:
         data = json.loads(text)
         objs = data if isinstance(data, list) else [data]
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         for line in text.splitlines():
             line = line.strip().rstrip(",")
             if not line or line in "[]":
                 continue
             try:
                 objs.append(json.loads(line))
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
         if not objs:
             return {**out, "parse_error": "whatweb JSON did not parse"}
@@ -1282,7 +1293,7 @@ _SMB_ANON_OK = re.compile(r"Anonymous login successful", re.IGNORECASE)
 # hostname as coming from "an IPC$ comment" and never mentioned the one share
 # that mattered.
 _SMB_SHARE_ROW = re.compile(
-    r"^[ \t]+(?P<name>\S+)[ \t]+(?P<type>Disk|IPC|Printer)[ \t]*(?P<comment>[^\n]*)$",
+    r"^[ \t]+(?P<name>\S[^\n]*?)[ \t]+(?P<type>Disk|IPC|Printer)\b[ \t]*(?P<comment>[^\n]*)$",
     re.MULTILINE,
 )
 # rpcclient netshareenumall: "netname: anonymous" then indented remark/path.
@@ -1298,7 +1309,7 @@ _RPC_DOMINFO = re.compile(r"^(?P<key>Domain|Server|Comment):[ \t]*(?P<value>[^\n
 # nothing about this target, so the coverage gate does not ask for it.
 SMB_DEFAULT_SHARES = {"ipc$", "print$", "admin$", "netlogon", "sysvol"}
 _SMB_SHARE_NAME = re.compile(r"^[A-Za-z0-9_.$ -]{1,80}$")
-_SMB_SHARE_HEADER = re.compile(r"^\s+Sharename\s+Type\s+Comment", re.MULTILINE)
+_SMB_SHARE_HEADER = re.compile(r"^[ \t]*Sharename[ \t]+Type[ \t]+Comment", re.MULTILINE)
 # "user:[svc-admin] rid:[0x44f]"
 _RPC_ENTRY = re.compile(r"^(?P<kind>user|group):\[(?P<name>[^\]]*)\]\s*rid:\[(?P<rid>[^\]]*)\]",
                         re.MULTILINE)
@@ -1307,7 +1318,7 @@ _RPC_ENTRY = re.compile(r"^(?P<kind>user|group):\[(?P<name>[^\]]*)\]\s*rid:\[(?P
 # domains but nothing is served under them, so turning them into hostnames
 # would raise a vhost-fuzzing obligation no session could ever satisfy - the
 # defect v0.5.11 cleared when an IP address became a hostname.
-_LDAP_SEARCH_LABELS = {"users", "computers"}
+_LDAP_SEARCH_LABELS = {"users", "computers", "objects"}
 _AD_PARTITIONS = {"domaindnszones", "forestdnszones"}
 _LDAP_BIND_REQUIRED = re.compile(
     r"successful bind must be completed|LdapErr:.*DSID|Operations error", re.IGNORECASE)
@@ -1323,6 +1334,39 @@ _LDAP_ATTR = re.compile(r"^(?P<attr>[A-Za-z][A-Za-z0-9;-]*):[ \t]?(?P<value>.*)$
 # wrappers write, so they have to be removed BEFORE splitting or "### ---"
 # becomes a section called "---" and the genuine label gets an empty body.
 _CAPTURE_WRAPPER = re.compile(r"^### (?:COMMAND:|EXIT:|---).*$", re.MULTILINE)
+
+
+# Control characters except tab and newline, plus the marks that reverse text
+# direction. Printed raw, these can clear the screen, set the window title or
+# make a line read as something else.
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def visible(value):
+    """
+    Show control characters as text ("\\x1b[2J") in a string, or in every
+    string of a dict or list. Tool results pass through here once, before they
+    reach the screen, the report or the model. They are shown and not removed
+    because an escape code planted in a banner or a log line is evidence.
+    """
+    if isinstance(value, str):
+        def show(m):
+            code = ord(m.group())
+            return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
+        return _CONTROL.sub(show, value.replace("\r\n", "\n"))
+    if isinstance(value, dict):
+        return {visible(k): visible(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [visible(v) for v in value]
+    return value
+
+
+def _short_lines(text: str, limit: int = 500) -> str:
+    """
+    Cut over-long lines before a regex sees them. Real smbclient output has
+    none, and a crafted one made the share patterns take minutes.
+    """
+    return "\n".join(ln[:limit] for ln in (text or "").splitlines())
 
 
 def _section_bodies(text: str) -> list:
@@ -1351,7 +1395,7 @@ def parse_smb_enum(text: str) -> dict:
     `listing_restricted` is the one that matters: the server let us in and then
     showed us nothing. See the note at the top of this section.
     """
-    text = text or ""
+    text = _short_lines(text)
     out = {"anonymous_login": False, "shares": [], "users": [], "groups": [],
            "denied": [], "unreachable": [], "listing_restricted": False, "server": {}}
     if not text.strip():
@@ -1459,20 +1503,26 @@ def parse_ldap_enum(text: str) -> dict:
             out["searched"] = True
             out["bind_required"].append(label)
             continue
-        attrs = {}
-        for m in _LDAP_ATTR.finditer(body):
-            attr, value = m.group("attr"), m.group("value").strip()
-            if not value:
+        # One LDIF record per blank-line block. Up to v1.6.3 a whole search
+        # was read as a single entry, so 25 users counted as one.
+        for record in re.split(r"\n[ \t]*\n", body):
+            attrs = {}
+            for m in _LDAP_ATTR.finditer(record):
+                attr, value = m.group("attr"), m.group("value").strip()
+                if value:
+                    attrs.setdefault(attr, []).append(value)
+            if label.lower() == "objects":
+                # DNs only: enough to show the directory can be read.
+                dn = re.search(r"^dn:[ \t]*(\S[^\n]*)$", record, re.MULTILINE)
+                attrs = {"dn": [dn.group(1).strip()[:200]]} if dn else {}
+            if not attrs:
                 continue
-            attrs.setdefault(attr, []).append(value)
-        if not attrs:
-            continue
-        if "namingContexts" in attrs or "defaultNamingContext" in attrs:
-            for key, values in attrs.items():
-                out["root_dse"].setdefault(key, []).extend(values)
-        else:
-            out["entries"].append(attrs)
-            out["searched"] = True
+            if "namingContexts" in attrs or "defaultNamingContext" in attrs:
+                for key, values in attrs.items():
+                    out["root_dse"].setdefault(key, []).extend(values)
+            else:
+                out["entries"].append(attrs)
+                out["searched"] = True
 
     out["naming_contexts"] = list(dict.fromkeys(out["root_dse"].get("namingContexts", [])))
     host = (out["root_dse"].get("dnsHostName") or [""])[0]
@@ -1613,7 +1663,7 @@ def parse_smb_ls(text: str) -> dict:
     Names only. Nothing is downloaded, so this says a file exists and how
     big it is, never what is in it.
     """
-    text = text or ""
+    text = _short_lines(text)
     out = {"entries": [], "denied": False, "unreachable": False}
     if not text.strip():
         return {**out, "parse_error": "empty smbclient output"}

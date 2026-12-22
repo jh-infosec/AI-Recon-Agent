@@ -287,6 +287,12 @@ stay that way until a box gives them something to do.
 - A second run on Attacktive Directory: the version scan lost 10 of the 27
   ports the sweep had found. They're now rechecked and never dropped.
 
+## v1.6.4 - sandbox testing (shipped)
+
+- Every recon tool run against real services and hostile servers in an isolated
+  sandbox. Fixed terminal escape codes from a target, sessions a slow server
+  could hang, and several parser bugs.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.

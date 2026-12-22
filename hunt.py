@@ -40,6 +40,7 @@ import caching
 import completeness
 import console
 import envelope
+import parsers
 import repeats
 import report as report_mod
 from apiclient import call_with_retry, explain
@@ -341,7 +342,7 @@ def main():
     print(console.agent("hunt", f"v{__version__} - workspace "
                         f"{console.c(args.logs, console.BOLD)} (read-only). Starting..."))
     print(console.agent("hunt", "Sources:"))
-    for line in (probe["stdout"] or "").splitlines():
+    for line in parsers.visible(probe["stdout"] or "").splitlines():
         print(console.note(line))
     print(console.agent("hunt", f"Reports: {console.c(str(report.path), console.GREY)}"))
 
@@ -519,6 +520,7 @@ def main():
                         "command": "n/a", "returncode": None, "stdout": "",
                         "stderr": str(e), "timed_out": False,
                     }
+                result = parsers.visible(result)
                 result["started_at"] = started_at
                 result["finished_at"] = report_mod.utc_now()
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.6.4] - 2026-12-22 - sandbox testing: hostile servers and escape codes
+
+No live box this time. Every recon tool ran against real services in an isolated sandbox (vsftpd, Samba, BIND, OpenLDAP, nginx, Redis, rsync), then against servers built to misbehave. The parsers were also fed 14,400 damaged inputs.
+
+Security fix: **a target could send escape codes to your terminal.** A crafted FTP banner, page title or share name was printed as it came, so it could clear the screen, retitle the window or hide a line. Control characters now show as text, like `\x1b[2J`, on screen, in the reports and in what the model reads. The hunt does the same with log lines.
+
+Fixed: **a server that never stops talking could hang a session.** The timeouts covered each read and not the whole visit. A page now gets 45 seconds and an FTP server 60, and whatever a page sent by then is kept.
+
+Fixed: `fetch_page` followed redirects to `ftp://` on the same host. Only http and https now.
+
+Fixed: a crafted share listing could keep the parser busy for over 40 seconds, and an absurdly long number in WhatWeb's output crashed it.
+
+Fixed: one byte that wasn't UTF-8 in a tool's output lost the whole result.
+
+Fixed: gobuster 3.6 paths came out with a terminal code stuck to the front.
+
+Fixed: an LDAP search counted as one entry however many it returned. If the user and computer searches come back empty, a third one checks whether the directory can be read at all.
+
+Fixed: SMB shares with a space in the name were skipped.
+
+Changed: when nmap only guesses a service from its port number, the name gets a `?`, and the coverage check says so. An empty share, a refused one and one that didn't answer now read differently.
+
+Not covered: NFS exports, IPv6 and searchsploit weren't available in the sandbox.
+
+Tests: 18 new (1,239 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.3] - 2026-12-22 - stop losing ports between scans
 
 From a second run against THM Attacktive Directory. The coverage score was as expected and the summary was there, but the port count was wrong.

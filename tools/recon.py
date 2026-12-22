@@ -23,6 +23,7 @@ and both still pass through the same assert_authorized() gate.
 """
 
 import ftplib
+import http.client
 import ipaddress
 import shlex
 import shutil
@@ -31,6 +32,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,14 +99,19 @@ def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> 
             cmd,
             capture_output=True,
             text=True,
+            # A share or file name in another encoding must not cost the result.
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
+        # gobuster and ffuf erase their progress line even when piped.
+        out, err = (t.replace("\x1b[2K", "") for t in (proc.stdout, proc.stderr))
         return {
             "command": shlex.join(cmd),
             "returncode": proc.returncode,
-            "stdout": proc.stdout[-max_stdout:],  # cap to keep reports/context sane
-            "stderr": proc.stderr[-4000:],
+            "stdout": out[-max_stdout:],  # cap to keep reports/context sane
+            "stderr": err[-4000:],
             "timed_out": False,
         }
     except subprocess.TimeoutExpired:
@@ -115,6 +122,35 @@ def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> 
             "stderr": f"Timed out after {timeout}s",
             "timed_out": True,
         }
+
+
+# A socket timeout covers one read. A server that sends a byte every few
+# seconds never trips it, so before v1.6.4 a hostile page or FTP banner could
+# hold a session open for good. These bound the whole conversation.
+PAGE_DEADLINE = 45
+FTP_DEADLINE = 60
+
+
+def _with_deadline(fn, seconds: float) -> None:
+    """
+    Run fn() and wait at most `seconds` for it, then raise TimeoutError. A
+    Python thread cannot be killed, so an overdue one is left behind as a
+    daemon: it holds a socket, and cannot keep the program from exiting.
+    """
+    failed = []
+
+    def run():
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001
+            failed.append(e)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"timed out: the server was still sending after {seconds:g}s")
+    if failed:
+        raise failed[0]
 
 
 def _refused_wordlist_result(command: str, error: Exception) -> dict:
@@ -616,6 +652,11 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
         self.allowed_host = allowed_host
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib would follow ftp:// too, and this is a tool that reads web pages.
+        scheme = urllib.parse.urlparse(newurl).scheme.lower()
+        if scheme not in ("http", "https"):
+            raise urllib.error.HTTPError(
+                newurl, code, f"refused redirect to a {scheme}:// address", headers, fp)
         host = urllib.parse.urlparse(newurl).hostname
         if host and not _same_host(host, self.allowed_host):
             raise urllib.error.HTTPError(
@@ -679,22 +720,46 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     )
     opener.addheaders = [("User-Agent", "ai-recon-agent (study tool)")]
 
-    try:
-        with opener.open(url, timeout=30) as resp:
-            raw = resp.read(MAX_PAGE_BYTES + 1)
-            truncated = len(raw) > MAX_PAGE_BYTES
-            body = raw[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
-            status = resp.status
-            headers = dict(resp.headers)
-            final_url = resp.geturl()
-    except urllib.error.HTTPError as e:
-        # A 404 or 403 is a result, not a failure - the status is the finding.
+    got: dict = {}
+    parts: list = []
+
+    def _read(resp):
+        # Piece by piece, so a page that never ends still leaves what it sent.
+        step = getattr(resp, "read1", None) or resp.read
+        size = 0
+        while size <= MAX_PAGE_BYTES:
+            chunk = step(MAX_PAGE_BYTES + 1 - size)
+            if not chunk:
+                break
+            parts.append(chunk)
+            size += len(chunk)
+
+    def _get():
         try:
-            body = e.read(MAX_PAGE_BYTES).decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001
-            body = ""
-        status, headers, final_url, truncated = e.code, dict(e.headers or {}), url, False
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+            with opener.open(url, timeout=30) as resp:
+                got.update(status=resp.status, headers=dict(resp.headers), url=resp.geturl())
+                _read(resp)
+        except urllib.error.HTTPError as e:
+            # A 404 or 403 is a result, not a failure - the status is the finding.
+            got.update(status=e.code, headers=dict(e.headers or {}), url=url)
+            try:
+                _read(e)
+            except Exception:  # noqa: BLE001
+                pass
+
+    cut = False
+    try:
+        try:
+            _with_deadline(_get, PAGE_DEADLINE)
+        except (TimeoutError, OSError):
+            if not got:
+                raise
+            cut = True
+        raw = b"".join(list(parts))
+        truncated = cut or len(raw) > MAX_PAGE_BYTES
+        body = raw[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
+        status, headers, final_url = got["status"], got["headers"], got["url"]
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as e:
         return {
             "command": f"GET {url}",
             "returncode": None,
@@ -848,6 +913,14 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
         _do("computers", [binary, "-x", "-LLL", "-H", url, "-b", base_dn,
                           "-z", LDAP_SIZE_LIMIT, "(objectClass=computer)",
                           "name", "dNSHostName", "operatingSystem"])
+        # objectClass=user is Active Directory's. OpenLDAP has no such class,
+        # so a directory open to everyone answered both searches with nothing
+        # and was reported as refusing them. Ask for anything at all, names
+        # only, before believing that.
+        so_far = parsers.parse_ldap_enum("\n\n".join(stdout_parts))
+        if not so_far.get("entries") and not so_far.get("bind_required"):
+            _do("objects", [binary, "-x", "-LLL", "-H", url, "-b", base_dn,
+                            "-z", LDAP_SIZE_LIMIT, "(objectClass=*)", "1.1"])
     else:
         stdout_parts.append(
             "### no base DN\nOnly the rootDSE was read, because no base_dn was "
@@ -896,34 +969,55 @@ def run_ftp_enum(target: str, port: int = 21, _ftp_class=ftplib.FTP) -> dict:
     parsed = {"banner": "", "anonymous_login": False, "login_reply": "",
               "listing": [], "error": ""}
     ftp = _ftp_class()
-    try:
+    raw = []
+
+    class _Enough(Exception):
+        pass
+
+    def _keep(line):
+        if len(raw) >= 200:
+            raise _Enough
+        raw.append(line)
+
+    def _session():
         banner = ftp.connect(target, port, timeout=FTP_TIMEOUT)
         parsed["banner"] = str(banner)[:300]
         lines.append(parsed["banner"])
         try:
             reply = ftp.login(FTP_ANON_USER, FTP_ANON_PASS)
-            parsed["anonymous_login"] = True
-            parsed["login_reply"] = str(reply)[:300]
-            lines.append(f"### anonymous login\n{parsed['login_reply']}")
-            raw = []
-            ftp.set_pasv(True)
-            ftp.retrlines("LIST", lambda line: raw.append(line) if len(raw) < 200 else None)
-            parsed["listing"] = parsers.parse_ftp_listing(raw)
-            lines.append("### LIST /\n" + "\n".join(raw[:200]))
         except ftplib.error_perm as e:
             parsed["login_reply"] = str(e)[:300]
             lines.append(f"### anonymous login\nrefused: {parsed['login_reply']}")
+            return
+        parsed["anonymous_login"] = True
+        parsed["login_reply"] = str(reply)[:300]
+        lines.append(f"### anonymous login\n{parsed['login_reply']}")
+        ftp.set_pasv(True)
+        ftp.retrlines("LIST", _keep)
+
+    clean = False
+    try:
+        _with_deadline(_session, FTP_DEADLINE)
+        clean = True
+    except _Enough:
+        lines.append("(listing cut at 200 lines)")
     except (OSError, EOFError, ftplib.Error) as e:
+        # error_perm lands here too when the login worked and LIST did not.
         parsed["error"] = f"{type(e).__name__}: {e}"[:300]
         lines.append(f"### error\n{parsed['error']}")
     finally:
         try:
-            ftp.quit()
+            # QUIT waits for an answer, so it is only for a server that has
+            # been behaving.
+            _with_deadline(ftp.quit if clean else ftp.close, 5)
         except Exception:  # noqa: BLE001
             try:
                 ftp.close()
             except Exception:  # noqa: BLE001
                 pass
+    if raw:
+        parsed["listing"] = parsers.parse_ftp_listing(raw)
+        lines.append("### LIST /\n" + "\n".join(raw))
     parsed["listing_count"] = len(parsed["listing"])
     body = "\n".join(lines)
     return {
@@ -1023,5 +1117,6 @@ def run_smb_share_list(target: str, share: str) -> dict:
     smb = _require_binary("smbclient", "smbclient")
     r = _run([smb, f"//{target}/{share}", "-N", "-c", "ls"], timeout=SMB_TIMEOUT)
     text = f"{r.get('stdout') or ''}\n{r.get('stderr') or ''}"
-    r["parsed"] = {**parsers.parse_smb_ls(text), "share": share}
+    r["parsed"] = {**parsers.parse_smb_ls(text), "share": share,
+                   "answered": r.get("returncode") == 0}
     return r

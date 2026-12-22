@@ -290,7 +290,7 @@ def highlights(tool_name: str, parsed: dict) -> list:
                 bits = [x for x in (p.get("product"), p.get("version")) if x]
                 if p.get("extrainfo"):
                     bits.append(f"[{p['extrainfo']}]")
-                svc = p.get("service") or "?"
+                svc = (p.get("service") or "") + ("?" if p.get("guess") else "") or "?"
                 if p.get("tunnel") == "ssl":
                     svc += "/ssl"
                 detail = f" ({' '.join(bits)})" if bits else ""
@@ -460,8 +460,11 @@ def highlights(tool_name: str, parsed: dict) -> list:
         for e in parsed.get("entries", [])[:10]:
             kind = "dir " if e.get("dir") else ""
             out.append(f"{parsed.get('share')}: {kind}{e.get('name')} ({e.get('size')} bytes)")
-        if parsed.get("denied") and not parsed.get("entries"):
-            out.append(f"share {parsed.get('share')}: access denied")
+        if not parsed.get("entries"):
+            why = ("access denied" if parsed.get("denied") else
+                   "no usable answer" if parsed.get("unreachable") or parsed.get("parse_error")
+                   or not parsed.get("answered", True) else "empty")
+            out.append(f"share {parsed.get('share')}: {why}")
 
     elif tool_name == "run_ldap_enum":
         if parsed.get("dns_host_name"):
@@ -469,6 +472,8 @@ def highlights(tool_name: str, parsed: dict) -> list:
         dn = (parsed.get("root_dse") or {}).get("defaultNamingContext") or []
         if dn:
             out.append(f"defaultNamingContext: {dn[0]}")
+        elif parsed.get("naming_contexts"):
+            out.append(f"naming context: {parsed['naming_contexts'][0]}")
         if parsed.get("entries"):
             out.append(f"anonymous search returned {len(parsed['entries'])} entries")
         elif parsed.get("bind_required"):

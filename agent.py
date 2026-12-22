@@ -790,6 +790,7 @@ def main():
                         "stderr": str(e),
                         "timed_out": False,
                     }
+                result = parsers.visible(result)
                 result["started_at"] = started_at
                 result["finished_at"] = report_mod.utc_now()
 

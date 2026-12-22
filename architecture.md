@@ -604,6 +604,16 @@ note that their service name is a guess. The reverse gets a second look too:
 ports the sweep called filtered are only reported as such if the version scan
 agrees, because a lost reply and a firewall look the same.
 
+Time limits cover the whole conversation (v1.6.4). A socket timeout restarts
+with every read, so a server that sends one byte every few seconds never trips
+it. `fetch_page` and `run_ftp_enum` run under a total deadline, and the page
+tool keeps whatever had arrived.
+
+Results are cleaned once, in the agent loop (v1.6.4). `parsers.visible` turns
+control characters into text before a result reaches the screen, the report or
+the model. They're shown and not deleted, because an escape code planted in a
+banner or a log line is evidence.
+
 UDP is still not scanned, so "every TCP port" is as far as the claim goes.
 
 Two consequences in `state.py`. A port missing from a narrower scan is no
