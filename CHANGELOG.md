@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.2] - 2026-12-09
+
+Changed: **the terminal and the HTML reports now use ShadowSnip's colours**, so the two projects look like a set. The colours were sampled from ShadowSnip's own window and live in one new file, `theme.py`, which both the console and the report stylesheet read from.
+
+- Terminal: the dark navy and blue palette, with coverage badges drawn ShadowSnip-style as a colour on a dark tint of itself (green PASS, blue PRIOR, red MISS, amber for EMPTY, BLOCKED, PARTIAL and UNCOVERED). The `$` before each command is ShadowSnip's accent blue.
+- This needs 24-bit colour, which Kali's terminal and Windows Terminal both have. Other terminals keep the old 16-colour look. `AI_RECON_THEME=shadowsnip` or `=classic` picks one by hand.
+- HTML reports: same palette. A MISS in the coverage table is now red, as it is in the terminal, instead of orange.
+- ShadowSnip has no amber or orange, and its green is too dark to read as text, so those are derived in its style. Every text colour clears WCAG AA contrast, and a test checks it.
+
+The test suite now pins the classic palette, so it gives the same result in Kali's terminal and in CI.
+
+Tests: 31 new (1,144 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.5.1] - 2026-12-07
 
 Fixes from an outside code review of v1.5.0. I checked each finding against the code before changing anything, and all six held up. Each has a test that fails on v1.5.0.

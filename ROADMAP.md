@@ -262,6 +262,10 @@ stay that way until a box gives them something to do.
   regex budget, untrusted logs in the hunt prompt, streaming summaries, IPv6
   URLs. Model moved to Sonnet 5.5.
 
+## v1.5.2 - ShadowSnip colours (shipped)
+
+- Terminal and HTML reports share one palette, sampled from ShadowSnip.
+
 ## v1.6.0 - next
 
 - ~~A run to confirm v1.1.0 and v1.2.0 live~~: done on 2026-10-27 (hunt 6 of 6

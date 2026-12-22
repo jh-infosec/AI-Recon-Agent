@@ -154,8 +154,8 @@ def replay_purple(say, purple: dict):
     steps = purple.get("steps") or []
     for st in steps:
         seen = st.get("seen_in_logs")
-        badge = console.c(" SEEN ", console.BLACK, console.ON_GREEN, console.BOLD) if seen \
-            else console.c(" BLIND ", console.BLACK, console.ON_YELLOW, console.BOLD)
+        badge = console.c(" SEEN ", console.badge_fg("pass"), console.ON_GREEN, console.BOLD) if seen \
+            else console.c(" BLIND ", console.badge_fg("empty"), console.ON_YELLOW, console.BOLD)
         label = console.c(f"step {st.get('step')}", console.BRIGHT_WHITE, console.BOLD)
         say(f"  {badge} {label} "
             f"{console.c(str(st.get('tool')), console.BRIGHT_WHITE)}  "
@@ -167,7 +167,7 @@ def replay_purple(say, purple: dict):
             for line in _wrap("why: " + plain_dashes(str(st["note"]))):
                 say(console.note(line), 0.5)
     for nr in purple.get("not_run") or []:
-        badge = console.c(" NEVER RAN ", console.BLACK, console.ON_WHITE, console.BOLD)
+        badge = console.c(" NEVER RAN ", console.badge_fg("prior"), console.ON_WHITE, console.BOLD)
         label = console.c(f"step {nr.get('step')}", console.BRIGHT_WHITE, console.BOLD)
         say(f"  {badge} {label} {console.c(str(nr.get('tool')), console.BRIGHT_WHITE)}")
         say(console.note("why: refused before it sent anything, so there was no traffic to miss"),

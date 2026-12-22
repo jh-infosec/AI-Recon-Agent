@@ -26,6 +26,8 @@ where this output ends up.
 import os
 import sys
 
+import theme
+
 # The server-default 403 rule lives in parsers.py since v1.0.2, so the
 # surface, the session diff and the envelope apply the same one.
 from parsers import is_server_default as _is_server_default
@@ -34,36 +36,74 @@ RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
 
-# Palette: red, white, grey, green, with black used only as text ON a coloured
-# badge. Black as a foreground colour is unusable here - the terminal this runs
-# in has a dark background, so black text would be invisible - but black on a
-# green or red block reads well and gives the coverage marks real weight.
-BLACK = "\033[30m"
-RED = "\033[31m"
-GREEN = "\033[32m"
-WHITE = "\033[37m"
-BRIGHT_WHITE = "\033[97m"
-BRIGHT_RED = "\033[91m"
-BRIGHT_GREEN = "\033[92m"
-GREY = "\033[90m"
 
-ON_GREEN = "\033[42m"
-ON_RED = "\033[41m"
-ON_WHITE = "\033[47m"
-# Bright black background: a coverage check inherited from an earlier session
-# is satisfied but was not earned today, and a grey badge says that at a
-# glance where a green one would not.
-ON_GREY = "\033[100m"
-# A scan that ran but produced nothing usable is neither a pass nor a plain
-# miss. Amber (yellow background) marks EMPTY, BLOCKED and PARTIAL so they read
-# as "attempted, came back empty or turned away" at a glance.
-ON_YELLOW = "\033[43m"
+def truecolour_enabled() -> bool:
+    """
+    Whether to use the ShadowSnip palette (v1.5.2). It needs 24-bit colour,
+    which COLORTERM announces on Kali's terminal and most modern ones, and
+    which Windows Terminal has without saying so (WT_SESSION). Anywhere else
+    the old 16-colour palette is used, because a 24-bit escape on a terminal
+    that cannot show it comes out as the wrong colour, not as no colour.
+    AI_RECON_THEME=classic or =shadowsnip overrides the guess.
+    """
+    choice = os.environ.get("AI_RECON_THEME", "").strip().lower()
+    if choice == "classic":
+        return False
+    if choice == "shadowsnip":
+        return True
+    return (os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+            or bool(os.environ.get("WT_SESSION")))
+
+
+TRUECOLOUR = truecolour_enabled()
+
+if TRUECOLOUR:
+    # ShadowSnip. Names are kept from the 16-colour palette so every caller
+    # keeps working; each now means a role rather than a literal colour.
+    BLACK = theme.fg(theme.BG_DEEP)
+    RED = BRIGHT_RED = theme.fg(theme.DANGER)
+    GREEN = BRIGHT_GREEN = theme.fg(theme.GOOD)
+    WHITE = BRIGHT_WHITE = theme.fg(theme.TEXT)
+    GREY = theme.fg(theme.MUTED)
+    ACCENT = theme.fg(theme.ACCENT)
+    SOFT = theme.fg(theme.SOFT)
+    ON_GREEN = theme.bg(theme.GOOD_TINT)
+    ON_RED = theme.bg(theme.DANGER_TINT)
+    ON_WHITE = theme.bg(theme.RAISED)
+    ON_GREY = theme.bg(theme.SELECTED)
+    ON_YELLOW = theme.bg(theme.WARN_TINT)
+    AMBER = theme.fg(theme.WARN)
+else:
+    # Palette: red, white, grey, green, with black used only as text ON a
+    # coloured badge. Black as a foreground colour is unusable here - the
+    # terminal has a dark background - but black on a green or red block
+    # reads well and gives the coverage marks real weight.
+    BLACK = "\033[30m"
+    RED = "\033[31m"
+    GREEN = "\033[32m"
+    WHITE = "\033[37m"
+    BRIGHT_WHITE = "\033[97m"
+    BRIGHT_RED = "\033[91m"
+    BRIGHT_GREEN = "\033[92m"
+    GREY = "\033[90m"
+    ACCENT = GREEN
+    SOFT = BRIGHT_WHITE
+    ON_GREEN = "\033[42m"
+    ON_RED = "\033[41m"
+    ON_WHITE = "\033[47m"
+    # Bright black background: a coverage check inherited from an earlier
+    # session is satisfied but was not earned today.
+    ON_GREY = "\033[100m"
+    # Amber marks EMPTY, BLOCKED, PARTIAL and UNCOVERED: "attempted, came
+    # back empty or turned away", or "nothing here can look at it".
+    ON_YELLOW = "\033[43m"
+    AMBER = BLACK
 
 # Kept as aliases so nothing that imported the old names breaks.
 YELLOW = BRIGHT_WHITE
-BLUE = BRIGHT_WHITE
+BLUE = SOFT
 MAGENTA = WHITE
-CYAN = BRIGHT_WHITE
+CYAN = theme.fg(theme.CYAN) if TRUECOLOUR else BRIGHT_WHITE
 
 
 def colour_enabled(stream=None) -> bool:
@@ -102,7 +142,7 @@ def c(text: str, *codes: str) -> str:
 # --------------------------------------------------------------------------- #
 def agent(label: str, text: str) -> str:
     """A status line from the agent itself: [agent] / [hunt]."""
-    return f"{c('[' + label + ']', BRIGHT_WHITE, BOLD)} {text}"
+    return f"{c('[' + label + ']', SOFT, BOLD)} {text}"
 
 
 def tool_call(name: str, args: str) -> str:
@@ -117,7 +157,7 @@ def command(cmd: str) -> str:
     """
     # White and bold: distinct from grey notes and from green findings, and
     # the one line most likely to be copied straight into a shell.
-    return f"      {c('$', GREEN, BOLD)} {c(cmd, BRIGHT_WHITE, BOLD)}"
+    return f"      {c('$', ACCENT, BOLD)} {c(cmd, BRIGHT_WHITE, BOLD)}"
 
 
 def finding(text: str) -> str:
@@ -140,25 +180,39 @@ def note(text: str) -> str:
 # Coverage states to badge text and colours. EMPTY/BLOCKED/PARTIAL are the
 # v0.6.1 states for a step that ran but did not produce usable evidence: a
 # different problem from "never ran", so a different badge.
+# Each entry: label, badge text colour, badge background, check-name colour.
+# Classic draws black on a solid block. ShadowSnip draws the colour on a dark
+# tint of itself, like its Remove button and selected row.
+if TRUECOLOUR:
+    _PASS_FG, _PRIOR_FG, _MISS_FG, _AMBER_FG = GREEN, SOFT, RED, AMBER
+else:
+    _PASS_FG = _PRIOR_FG = _MISS_FG = _AMBER_FG = BLACK
+
 _CHECK_BADGE = {
-    "pass": (" PASS ", ON_GREEN, WHITE),
-    "prior": (" PRIOR ", ON_GREY, WHITE),
-    "miss": (" MISS ", ON_RED, BRIGHT_RED),
-    "empty": (" EMPTY ", ON_YELLOW, BRIGHT_WHITE),
-    "blocked": (" BLOCKED ", ON_YELLOW, BRIGHT_WHITE),
-    "partial": (" PARTIAL ", ON_YELLOW, BRIGHT_WHITE),
+    "pass": (" PASS ", _PASS_FG, ON_GREEN, WHITE),
+    "prior": (" PRIOR ", _PRIOR_FG, ON_GREY, WHITE),
+    "miss": (" MISS ", _MISS_FG, ON_RED, BRIGHT_RED),
+    "empty": (" EMPTY ", _AMBER_FG, ON_YELLOW, BRIGHT_WHITE),
+    "blocked": (" BLOCKED ", _AMBER_FG, ON_YELLOW, BRIGHT_WHITE),
+    "partial": (" PARTIAL ", _AMBER_FG, ON_YELLOW, BRIGHT_WHITE),
     # v1.5.0: an open port nothing in this agent can examine. Not the
     # model's fault, so not red, but not a pass either.
-    "uncovered": (" UNCOVERED ", ON_YELLOW, BRIGHT_WHITE),
+    "uncovered": (" UNCOVERED ", _AMBER_FG, ON_YELLOW, BRIGHT_WHITE),
 }
+
+
+def badge_fg(state: str) -> str:
+    """The text colour of a coverage badge, for callers drawing their own."""
+    return _CHECK_BADGE.get(state, _CHECK_BADGE["miss"])[1]
 
 
 def check(satisfied: bool, name: str, detail: str, from_prior: bool = False,
           state: str | None = None) -> str:
     """
-    Coverage marks as badges: black on a colour block for the label, because
-    black as a foreground on a dark terminal is invisible but black on a
-    colour reads on any background.
+    Coverage marks as badges. With the ShadowSnip palette a badge is its
+    colour on a dark tint of the same colour; in the classic palette it is
+    black on a solid block, because black text is invisible on a dark
+    terminal but reads on any colour.
 
     `state` carries the finer outcome (pass/prior/miss/empty/blocked/partial).
     It is optional so older two- and three-argument calls still work: without
@@ -166,8 +220,8 @@ def check(satisfied: bool, name: str, detail: str, from_prior: bool = False,
     """
     if state is None:
         state = "prior" if (satisfied and from_prior) else ("pass" if satisfied else "miss")
-    label, bg, name_colour = _CHECK_BADGE.get(state, _CHECK_BADGE["miss"])
-    return (f"  {c(label, BLACK, bg, BOLD)} "
+    label, badge_fg, bg, name_colour = _CHECK_BADGE.get(state, _CHECK_BADGE["miss"])
+    return (f"  {c(label, badge_fg, bg, BOLD)} "
             f"{c(name, name_colour)} {c('- ' + detail, GREY)}")
 
 

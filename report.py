@@ -34,6 +34,7 @@ from pathlib import Path
 import envelope
 import parsers
 import paths
+import theme
 from version import __version__
 
 REPORTS_DIR = paths.REPORTS_DIR
@@ -651,7 +652,7 @@ class SessionReport:
             # "ran but nothing usable" states -> amber (sev-medium).
             badge_for = {
                 "pass": ("sev-low", "pass"), "prior": ("sev-info", "prior"),
-                "miss": ("sev-high", "miss"), "empty": ("sev-medium", "empty"),
+                "miss": ("sev-critical", "miss"), "empty": ("sev-medium", "empty"),
                 "blocked": ("sev-medium", "blocked"), "partial": ("sev-medium", "partial"),
                 "uncovered": ("sev-medium", "uncovered"),
             }
@@ -951,61 +952,66 @@ class PurpleReport:
         self.html_path.write_text("".join(parts), encoding="utf-8")
 
 
-_CSS = """<style>
-:root{
-  --bg:#0f1216; --panel:#171b22; --panel2:#1d222b; --ink:#e6e9ef;
-  --muted:#9aa4b2; --line:#2a303b; --accent:#6ea8fe; --good:#5bd6a1;
-  --warn:#f0a35e; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);
-  font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.wrap{max-width:920px;margin:0 auto;padding:32px 20px 64px}
-header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}
-h1{font-size:26px;margin:0 0 12px}
-h2{font-size:20px;margin:32px 0 12px}
-h3{font-size:15px;margin:0 0 10px}
-.meta{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-.pill{background:var(--panel2);border:1px solid var(--line);border-radius:999px;
-  padding:3px 12px;font-family:var(--mono);font-size:13px}
-.pill.platform{color:var(--accent);text-transform:uppercase;letter-spacing:.05em}
-.note{color:var(--muted);margin:6px 0}
-.times{color:var(--muted);font-size:13px;margin:6px 0}
-.disclaimer{color:var(--warn);font-size:13px;margin:12px 0 0;
-  border-left:3px solid var(--warn);padding-left:10px}
-.step,.analysis{background:var(--panel);border:1px solid var(--line);
-  border-radius:10px;padding:16px 18px;margin:14px 0}
-.analysis{border-left:3px solid var(--accent)}
-.analysis p{margin:0;white-space:pre-wrap;color:#d7dce6}
-.step h3{display:flex;align-items:center;gap:10px}
-.num{background:var(--accent);color:#0b0e12;border-radius:6px;
+_CSS = f"""<style>
+/* Palette from theme.py, matched to ShadowSnip (v1.5.2). */
+:root{{
+  --bg:{theme.BG}; --panel:{theme.PANEL}; --panel2:{theme.RAISED}; --ink:{theme.TEXT};
+  --muted:{theme.MUTED}; --line:{theme.BORDER}; --line-hi:{theme.BORDER_HI};
+  --accent:{theme.ACCENT}; --soft:{theme.SOFT}; --good:{theme.GOOD};
+  --warn:{theme.WARN}; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
+.wrap{{max-width:920px;margin:0 auto;padding:32px 20px 64px}}
+header{{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}}
+h1{{font-size:26px;margin:0 0 12px}}
+h2{{font-size:20px;margin:32px 0 12px;color:var(--soft)}}
+h3{{font-size:15px;margin:0 0 10px}}
+a{{color:var(--soft)}}
+.meta{{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}}
+.pill{{background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+  padding:3px 12px;font-family:var(--mono);font-size:13px}}
+.pill.platform{{color:var(--soft);border-color:var(--line-hi);
+  text-transform:uppercase;letter-spacing:.05em}}
+.note{{color:var(--muted);margin:6px 0}}
+.times{{color:var(--muted);font-size:13px;margin:6px 0}}
+.disclaimer{{color:var(--warn);font-size:13px;margin:12px 0 0;
+  border-left:3px solid var(--warn);padding-left:10px}}
+.step,.analysis{{background:var(--panel);border:1px solid var(--line);
+  border-radius:8px;padding:16px 18px;margin:14px 0}}
+.analysis{{border-left:3px solid var(--accent)}}
+.analysis p{{margin:0;white-space:pre-wrap;color:var(--ink)}}
+.step h3{{display:flex;align-items:center;gap:10px}}
+.num{{background:var(--accent);color:{theme.BG_DEEP};border-radius:6px;
   width:24px;height:24px;display:inline-flex;align-items:center;
-  justify-content:center;font-size:13px;font-weight:700}
-.rc{margin-left:auto;color:var(--muted);font-family:var(--mono);font-size:12px}
-.cmd{margin:8px 0}
-.cmd code,h3 code{font-family:var(--mono);font-size:13px;color:var(--good)}
-.io{color:var(--muted);font-family:var(--mono);font-size:12px;margin:2px 0 8px}
-pre{background:#0b0e12;border:1px solid var(--line);border-radius:8px;
+  justify-content:center;font-size:13px;font-weight:700}}
+.rc{{margin-left:auto;color:var(--muted);font-family:var(--mono);font-size:12px}}
+.cmd{{margin:8px 0}}
+.cmd code,h3 code{{font-family:var(--mono);font-size:13px;color:var(--soft)}}
+.io{{color:var(--muted);font-family:var(--mono);font-size:12px;margin:2px 0 8px}}
+pre{{background:{theme.BG_DEEP};border:1px solid var(--line);border-radius:6px;
   padding:12px 14px;overflow:auto;font-family:var(--mono);font-size:12.5px;
-  line-height:1.5;white-space:pre-wrap;word-break:break-word;margin:8px 0}
-details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:6px}
-.summary{background:var(--panel2);border:1px solid var(--line);
-  border-radius:10px;padding:18px 20px;margin-top:28px}
-.summary ul{margin:6px 0 14px;padding-left:20px}
-table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);
-  vertical-align:top}
-th{color:var(--muted);font-weight:600}
-.sev{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;
-  font-weight:700;text-transform:uppercase;letter-spacing:.04em}
-.sev-critical{background:#4a1620;color:#ff6b81}
-.sev-high{background:#4a2b16;color:#f0a35e}
-.sev-medium{background:#43401a;color:#e6d24a}
-.sev-low{background:#173a2c;color:#5bd6a1}
-.sev-info{background:#1d222b;color:#9aa4b2}
-.cov-ok{color:var(--good)}
-.cov-warn{color:var(--warn)}
-footer{margin-top:32px;color:var(--muted);font-size:12px;text-align:center}
+  line-height:1.5;white-space:pre-wrap;word-break:break-word;margin:8px 0}}
+details summary{{cursor:pointer;color:var(--muted);font-size:13px;margin-top:6px}}
+.summary{{background:var(--panel);border:1px solid var(--line-hi);
+  border-radius:8px;padding:18px 20px;margin-top:28px}}
+.summary ul{{margin:6px 0 14px;padding-left:20px}}
+table{{width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px}}
+th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);
+  vertical-align:top}}
+th{{color:var(--muted);font-weight:600}}
+tbody tr:nth-child(even){{background:{theme.PANEL}}}
+.sev{{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;
+  font-weight:700;text-transform:uppercase;letter-spacing:.04em}}
+.sev-critical{{background:{theme.DANGER_TINT};color:{theme.DANGER}}}
+.sev-high{{background:{theme.HIGH_TINT};color:{theme.HIGH}}}
+.sev-medium{{background:{theme.WARN_TINT};color:{theme.WARN}}}
+.sev-low{{background:{theme.GOOD_TINT};color:{theme.GOOD}}}
+.sev-info{{background:{theme.SELECTED};color:{theme.SOFT}}}
+.cov-ok{{color:var(--good)}}
+.cov-warn{{color:var(--warn)}}
+footer{{margin-top:32px;color:var(--muted);font-size:12px;text-align:center}}
 </style>"""
 
 

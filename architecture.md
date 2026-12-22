@@ -593,6 +593,25 @@ Colour is off unless it will work: NO_COLOR, FORCE_COLOR, a dumb TERM and
 whether stdout is a terminal, in that order. The symbols carry the meaning
 without it.
 
+Since v1.5.2 the colours themselves come from `theme.py`, sampled from
+ShadowSnip so the two projects look related, and the HTML report's stylesheet
+is built from the same values. The ShadowSnip palette needs 24-bit escapes,
+and a 24-bit escape on a terminal that cannot show one comes out as the wrong
+colour rather than no colour. So it is used only when COLORTERM says
+`truecolor` or `24bit`, or under Windows Terminal (WT_SESSION), and the
+original 16-colour palette stays as the fallback. `AI_RECON_THEME` overrides
+the guess either way.
+
+ShadowSnip draws a state as a colour on a dark tint of itself (its red Remove
+button, its blue selected row), so the coverage badges do the same instead of
+black on a solid block. ShadowSnip has no amber or orange and its green is
+too dark for text, so those three are derived in the same style. Every text
+pair clears WCAG AA, and test_v152 checks that, so a palette change that
+hurts readability fails the build.
+
+The test suite pins `AI_RECON_THEME=classic` in conftest.py. Without that,
+Kali's terminal and CI would run the console tests against different colours.
+
 `highlights()` reports what a tool found and never what it might mean. A `[+]`
 on an interpretation would be the console asserting something no tool
 established, which is the same line `report.py` holds between observation and

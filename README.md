@@ -286,6 +286,7 @@ state.py                  - per-target memory across sessions (path-locked)
 telemetry.py              - per-turn token counts and cost estimate, cache-aware
 caching.py                - prompt-cache breakpoints for both agent loops
 console.py                - coloured output, command echo, finding highlights
+theme.py                  - the colour palette, shared with ShadowSnip
 completeness.py           - validates finish-tool payloads
 apiclient.py              - API retry with backoff
 hunt.py                   - BLUE TEAM: threat-hunting loop over logs
@@ -341,6 +342,20 @@ tool-use quality and cost, which matters because each session fires many
 tool-use turns. Swap to `claude-opus-5` for heavier reasoning per step if
 you don't mind the cost. Verify current model IDs at
 https://docs.claude.com/en/docs/about-claude/models/overview
+
+## Colours
+
+The terminal and the HTML reports use the same palette as
+[ShadowSnip](https://github.com/jh-infosec), defined once in `theme.py`. The
+terminal needs 24-bit colour for it, which Kali's terminal and Windows
+Terminal both have; anywhere else it falls back to plain red, green and grey.
+To choose yourself:
+
+```
+export AI_RECON_THEME=shadowsnip   # or classic
+```
+
+`NO_COLOR=1` still turns colour off completely.
 
 ## Running a box more than once
 
