@@ -74,6 +74,7 @@ _BANNER_STRIP = re.compile(r"[^A-Za-z0-9 ._/()+:;,-]")
 # service banner.
 _CHECK_NAME = re.compile(
     r"^(Port scan performed|Every TCP port checked|rsync modules listed on \d{1,5}"
+    r"|Redis on \d{1,5} checked for a password"
     r"|Open ports found"
     r"|DNS service enumerated"
     r"|Web service on \d{1,5} (fingerprinted|content-enumerated)"
@@ -366,7 +367,7 @@ def _outcome_map(raw) -> dict:
 # v1.5.0 footprinting outcomes, keyed "ftp:21", "rpc", "nfs", "share:<name>".
 # A share name came from the target, so the key is re-validated on read.
 _SERVICE_OUTCOMES = {"ok", "refused", "blocked"}
-_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 
 
 def _service_outcome_map(raw) -> dict:
@@ -526,6 +527,11 @@ def diff(previous: dict | None, current_surface: dict) -> dict:
     changed = []
     for port in sorted(prev_ports & now_ports):
         was, is_now = prev_services.get(port, ""), now_services.get(port, "")
+        # nfs and nfs_acl are both registered on 2049 and nmap prints either
+        # one from run to run, on Kenobi and on VulnNet Internal alike.
+        names = {was.split(" ", 1)[0], is_now.split(" ", 1)[0]}
+        if names == {"nfs", "nfs_acl"}:
+            continue
         if was and is_now and was != is_now:
             changed.append({"port": port, "was": was, "now": is_now})
 
@@ -595,6 +601,19 @@ def kickoff_summary(previous: dict | None) -> str:
         lines.append(f"  open ports then: {shown}")
     else:
         lines.append("  open ports then: none recorded")
+    # Without this the model has no way to tell a wider scan from a changed box.
+    # On THM VulnNet Internal it called Redis "new" and the machine "probably
+    # redeployed", when the earlier scan had simply not looked at port 6379.
+    scope = surface.get("scan_scope")
+    if scope == "all":
+        lines.append("  ports checked then: all 65,535 TCP ports")
+    else:
+        which = {"top1000": "only the 1000 most common",
+                 "list": "only a hand-picked list"}.get(
+                     scope, "not recorded, most likely only the 1000 most common")
+        lines.append(f"  ports checked then: {which}. A port that is open now and missing "
+                     f"above may have been open all along: say it was not checked before, "
+                     f"and do not call it new or take it as a sign of a redeploy")
     if surface.get("hostnames"):
         lines.append(f"  hostnames then: {', '.join(surface['hostnames'][:15])}")
     paths = surface.get("paths") or {}

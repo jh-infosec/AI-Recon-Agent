@@ -95,8 +95,8 @@ def test_the_live_box_is_seen_whole(nmap, by_hand):
     s = AttackSurface()
     s.ingest("run_nmap", {}, p, r)
     checks = coverage(s)
-    assert coverage_summary(checks)["uncovered"] == [
-        "Service on port 6379 examined", "Service on port 42929 examined"]
+    # v1.6.1 gave Redis a check of its own, so only Java RMI is left.
+    assert coverage_summary(checks)["uncovered"] == ["Service on port 42929 examined"]
     assert "rsync modules listed on 873" in [c.name for c in unattempted(checks)]
 
 

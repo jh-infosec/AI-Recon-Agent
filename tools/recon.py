@@ -26,6 +26,7 @@ import ftplib
 import ipaddress
 import shlex
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -918,6 +919,37 @@ def run_rsync_list(target: str, port: int = 873) -> dict:
     r["parsed"] = {**parsers.parse_rsync_modules(r.get("stdout") or ""),
                    "answered": r.get("returncode") == 0}
     return r
+
+
+REDIS_TIMEOUT = 10
+
+
+def run_redis_check(target: str, port: int = 6379) -> dict:
+    """
+    Ask a Redis server whether it needs a password, by sending PING.
+
+    PING is the only thing sent. No password is ever tried, and nothing is
+    read from or written to the database: an open Redis can be made to write
+    files on its host, which is exactly why this stops at the greeting.
+    """
+    assert_authorized(target)
+    port = validate_web_port(port)
+    reply, error = "", ""
+    try:
+        with socket.create_connection((target, port), timeout=REDIS_TIMEOUT) as s:
+            s.settimeout(REDIS_TIMEOUT)
+            s.sendall(b"PING\r\n")
+            reply = s.recv(512).decode("utf-8", "replace").strip()
+    except OSError as e:
+        error = f"{type(e).__name__}: {e}"[:300]
+    return {
+        "command": f"redis-cli -h {target} -p {port} ping",
+        "returncode": 1 if error else 0,
+        "stdout": reply,
+        "stderr": error,
+        "timed_out": "timed out" in error.lower(),
+        "parsed": parsers.parse_redis_ping(reply),
+    }
 
 
 def run_smb_share_list(target: str, share: str) -> dict:

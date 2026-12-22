@@ -435,6 +435,13 @@ def highlights(tool_name: str, parsed: dict) -> list:
         if parsed.get("exploit_count") == 0:
             out.append("no matching titles")
 
+    elif tool_name == "run_redis_check":
+        said = {"open": "Redis answers WITHOUT a password",
+                "password": "Redis wants a password",
+                "protected": "Redis only accepts clients on its own machine"}
+        if parsed.get("access") in said:
+            out.append(said[parsed["access"]])
+
     elif tool_name == "run_rpcinfo":
         if parsed.get("services"):
             out.append("rpc services: " + ", ".join(parsed["services"][:12]))

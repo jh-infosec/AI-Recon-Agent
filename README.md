@@ -127,6 +127,7 @@ helps to know what's in the box:
   VPN. If it can't finish, the scan falls back to the 1000 most common ports
   and the coverage section says so.
 - **`rsync`** - lists the modules a daemon advertises. Names only.
+- **Redis** - sends `PING` to see whether a password is needed. Never tries one.
 - **`ffuf` (dir mode)** - faster directory/file discovery than gobuster,
   with easy extension fuzzing (`.php,.txt,.bak`).
 - **`ffuf` (vhost mode)** - when a scan reveals a hostname like
@@ -331,7 +332,7 @@ architecture.md           - design principles, constraints, cleared defects
 ```bash
 pip install -r requirements-dev.txt
 ruff check .      # lint
-python -m pytest -q  # run the full suite (877 tests)
+python -m pytest -q  # run the full suite
 pip-audit -r requirements.txt   # supply-chain audit
 ```
 
@@ -339,6 +340,14 @@ The same three checks run in CI on every push (`.github/workflows/ci.yml`) -
 the "run it through a CI/CD pipeline and layer in supply-chain scanning"
 habit, applied to keeping *this tool's* codebase clean, not to attacking
 anything. The test suite concentrates on the two boundaries - the allowlist gate and the workspace lock - plus a regression test for every defect ever cleared, since a regression in either boundary is the only kind of bug here that could cause harm outside the project.
+
+### Releasing
+
+`./ship.sh` does a whole release: it takes the newest `ai-recon-agent-v*.zip`
+from `~/Downloads` (or the branch `claude/release`), checks that no allowlist,
+report or key is about to be published, runs lint and the tests, shows what
+changed and asks before it commits, tags and pushes. If anything fails first,
+it puts the folder back.
 
 ## Choosing a model
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6.1] - 2026-12-22 - one-command releases, Redis check
+
+From the first live run of v1.6.0, which checked all 65,535 ports on THM VulnNet Internal and scored 8 of 10 with Redis and Java RMI correctly UNCOVERED.
+
+Added: **`ship.sh`**, which turns a release into one command. It installs the new version, checks that nothing private is about to be published, runs lint and the tests, asks, then commits, tags and pushes. If something fails first, the folder goes back to how it was.
+
+Added: `run_redis_check` sends Redis a `PING` to see whether it needs a password. It never tries one and never touches the data.
+
+Fixed: **the summary called the box "probably redeployed" when it wasn't.** The earlier session had only scanned the top 1000 ports, and the agent wasn't told that, so it took Redis for a new service. It's now told how much the last scan covered.
+
+Fixed: "port 2049 changed: nfs 3-4 -> nfs_acl 3" no longer appears. Both names are registered on that port and nmap prints either one.
+
+Tests: 30 new (1,201 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.0] - 2026-12-22
 
 From the first live run of v1.5.2, against THM VulnNet Internal. UNCOVERED worked: rsync was open, no tool could look at it, and the report said so. But the agent only scanned nmap's top 1000 ports. An all-ports scan by hand found Redis on 6379 and Java RMI on 42929, and nothing in the report had said that any ports were left out.

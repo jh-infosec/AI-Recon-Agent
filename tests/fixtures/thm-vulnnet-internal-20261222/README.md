@@ -9,5 +9,8 @@ hand afterwards. Model cost $0.05 over 5 turns, the first run on Sonnet 5.5.
   agent never saw, Redis on 6379 and Java RMI on 42929. Neither the summary
   nor the coverage section said that any ports had been left out.
 
+- `run-v1.6.0.txt`: the rerun. 8 of 10, with Redis and Java RMI UNCOVERED. The
+  summary wrongly says the box was redeployed, which v1.6.1 fixes.
+
 These are pasted terminal output, not tool XML, so tabs may have become
 spaces. The box is redeployed on a new address each time.

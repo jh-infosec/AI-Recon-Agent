@@ -1697,3 +1697,19 @@ def parse_searchsploit(text: str) -> dict:
         if sep and title and "/" in path:
             rows.append({"title": title[:200], "path": path[:120]})
     return {"exploits": rows[:MAX_LISTING], "exploit_count": len(rows)}
+
+
+def parse_redis_ping(reply: str) -> dict:
+    """
+    What a Redis server said to PING: "open", "password", "protected" (it
+    only talks to its own machine) or "" when the answer was not Redis.
+    """
+    reply = (reply or "").strip()
+    access = ""
+    if reply.startswith("+PONG"):
+        access = "open"
+    elif reply.startswith(("-NOAUTH", "-NOPERM")):
+        access = "password"
+    elif reply.startswith("-DENIED"):
+        access = "protected"
+    return {"access": access, "reply": reply[:200]}

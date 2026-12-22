@@ -157,7 +157,7 @@ _AD_RANK = {name: len(AD_OUTCOMES) - i for i, name in enumerate(AD_OUTCOMES)}
 # is correct configuration and a result in itself, as with SMB and LDAP.
 SERVICE_OUTCOMES = ("ok", "refused", "blocked")
 _SERVICE_RANK = {"blocked": 0, "refused": 1, "ok": 2}
-SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rquotad"}
 MAX_SHARE_CHECKS = 5
 
@@ -222,6 +222,11 @@ def _rsync_outcome(parsed: dict) -> str:
     if parsed.get("modules"):
         return "ok"
     return "refused" if parsed.get("answered") else "blocked"
+
+
+def _redis_outcome(parsed: dict) -> str:
+    return {"open": "ok", "password": "refused", "protected": "refused"}.get(
+        parsed.get("access"), "blocked")
 
 
 def _share_outcome(parsed: dict, result: dict = None) -> str:
@@ -350,6 +355,7 @@ class AttackSurface:
     scan_scope: str = ""
     scan_note: str = ""
     rsync_ports: set = field(default_factory=set)
+    redis_ports: set = field(default_factory=set)
 
     # v1.5.0 footprinting. THM Kenobi had FTP, rpcbind and NFS open, none was
     # looked at, and the gate said 4/4 because it had no rule for them.
@@ -458,6 +464,8 @@ class AttackSurface:
                         self.ftp_ports.add(port)
                     if svc == "rsync" or (port == 873 and svc in ("", "rsync")):
                         self.rsync_ports.add(port)
+                    if svc == "redis" or (port == 6379 and not svc):
+                        self.redis_ports.add(port)
                     if svc == "ssh":
                         self.ssh_ports[port] = bool(p.get("product") or p.get("version"))
                     if svc == "rpcbind" or port == 111:
@@ -544,6 +552,13 @@ class AttackSurface:
             except (TypeError, ValueError):
                 port = 873
             self._record_service(f"rsync:{port}", _rsync_outcome(parsed))
+
+        elif tool_name == "run_redis_check":
+            try:
+                port = int(tool_input.get("port", 6379))
+            except (TypeError, ValueError):
+                port = 6379
+            self._record_service(f"redis:{port}", _redis_outcome(parsed))
 
         elif tool_name == "run_rpcinfo":
             self._record_service("rpc", _rpc_outcome(parsed))
@@ -728,6 +743,7 @@ class AttackSurface:
             "scan_scope": self.scan_scope,
             "ftp_ports": sorted(self.ftp_ports),
             "rsync_ports": sorted(self.rsync_ports),
+            "redis_ports": sorted(self.redis_ports),
             "nfs_open": self.nfs_open,
             "rpcbind_open": self.rpcbind_open,
             "smb_shares": list(self.smb_shares),
@@ -1038,6 +1054,15 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "the daemon listed its modules without a password",
             "the daemon answered and listed no modules"))
 
+    for port in sorted(surface.redis_ports):
+        checks.append(_service_check(
+            f"Redis on {port} checked for a password", f"redis:{port}", surface,
+            f"port {port} runs Redis but nobody asked whether it needs a password "
+            f"(run_redis_check)",
+            "it answered PING without a password, so anyone who can reach it can use it",
+            "it answered and wants a password or refuses remote clients, which is "
+            "correct configuration and a result in itself"))
+
     for port, has_version in sorted(surface.ssh_ports.items()):
         if has_version:
             checks.append(Check(
@@ -1083,6 +1108,7 @@ def _claimed_ports(surface: "AttackSurface") -> set:
     # SSH is claimed even without a version: a banner and host keys are all
     # a read-only look can get, and nmap already tried for both.
     claimed |= set(surface.ssh_ports) | set(surface.rsync_ports)
+    claimed |= set(surface.redis_ports)
     # Windows hands out dynamic RPC endpoints from 49152 up, and an all-ports
     # sweep finds a dozen of them. They are the service on 135, which is
     # reported in its own right, so they are not a dozen more gaps.

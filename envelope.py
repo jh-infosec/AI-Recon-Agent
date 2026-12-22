@@ -84,6 +84,7 @@ RECON_SEVERITY = {
     "anonymous_smb_share_readable": "medium",
     # Names only: whether a module needs a password is not known.
     "rsync_modules_listed": "low",
+    "redis_without_password": "high",
 }
 
 
@@ -228,6 +229,16 @@ def from_recon(report: dict) -> dict:
                 evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
                 validated=True, data={"port": port},
                 recommendation="Set 'list = no' on modules and require 'auth users'."))
+        elif key_.startswith("redis:") and key_[6:].isdigit():
+            port = int(key_[6:])
+            out.append(_finding(
+                target, "redis_without_password", str(port),
+                severity=RECON_SEVERITY["redis_without_password"],
+                title=f"Redis on port {port} answers without a password",
+                evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
+                validated=True, data={"port": port},
+                recommendation="Set requirepass or ACLs, and bind Redis to the hosts "
+                               "that need it."))
         elif key_ == "nfs":
             out.append(_finding(
                 target, "nfs_exports_listed", "",

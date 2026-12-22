@@ -114,7 +114,8 @@ Ground rules:
 - Every open service gets a first look, not just the web: FTP gets \
   run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \
   run_rpcinfo unless nmap already printed its rpcinfo table, NFS gets \
-  run_nfs_enum (export list), rsync gets run_rsync_list, and SMB gets run_smb_enum and then \
+  run_nfs_enum (export list), rsync gets run_rsync_list, \
+  Redis gets run_redis_check, and SMB gets run_smb_enum and then \
   run_smb_share_list on each non-default disk share it found. A service \
   you did not look at is reported as UNCOVERED, so say why if you skip one.
 - Only look up a product version the service actually reported. nmap's \
@@ -347,6 +348,19 @@ TOOLS = [
         },
     },
     {
+        "name": "run_redis_check",
+        "description": (
+            "Asks a Redis server whether it needs a password by sending PING and "
+            "nothing else. `access` is 'open', 'password' or 'protected' (local "
+            "clients only). READ-ONLY: it never tries a password and never reads "
+            "or writes data, so say what it does not tell you."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"port": {"type": "integer", "description": "Normally 6379."}},
+        },
+    },
+    {
         "name": "run_nfs_enum",
         "description": (
             "Lists NFS exports and which clients may mount them (showmount -e). "
@@ -508,6 +522,8 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_rpcinfo(target)
     if name == "run_rsync_list":
         return recon.run_rsync_list(target, port=tool_input.get("port", 873))
+    if name == "run_redis_check":
+        return recon.run_redis_check(target, port=tool_input.get("port", 6379))
     if name == "run_nfs_enum":
         return recon.run_nfs_enum(target)
     if name == "run_smb_share_list":

@@ -575,6 +575,11 @@ closed ports. More than 200 open ports usually means a firewall answering for
 everything, and falls back to the top 1000. If the second pass fails, the
 sweep's open ports are kept and their service names are marked as guesses.
 
+The model is told how much the previous session scanned (v1.6.1). The first
+v1.6.0 run found Redis, which v1.5.2 had not looked for, and the model wrote
+that the box "was probably redeployed". The session comparison had it right,
+but nothing in the prompt said the two scans were of different widths.
+
 UDP is still not scanned, so "every TCP port" is as far as the claim goes.
 
 Two consequences in `state.py`. A port missing from a narrower scan is no
