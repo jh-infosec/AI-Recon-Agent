@@ -348,16 +348,16 @@ def validate_extensions(extensions: str) -> str:
 
 def validate_ports(ports: str) -> str:
     """
-    Validate an nmap port specification: either the literal 'top1000' or a
-    comma-separated list of ports and ranges like '22,80,443' or '1-1024'.
+    Validate an nmap port specification: the literals 'all' and 'top1000', or
+    a comma-separated list of ports and ranges like '22,80,443' or '1-1024'.
     """
     spec = (ports or "").strip()
-    if spec == "top1000":
+    if spec in ("all", "top1000"):
         return spec
     if not _PORTS_RE.match(spec):
         raise NotAuthorizedError(
-            f"'{ports}' is not a valid port specification. Expected 'top1000' or "
-            f"a list like '22,80,443' or '1-1024'."
+            f"'{ports}' is not a valid port specification. Expected 'all', "
+            f"'top1000' or a list like '22,80,443' or '1-1024'."
         )
     for part in spec.split(","):
         for n in part.split("-"):

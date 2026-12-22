@@ -122,6 +122,11 @@ Run this from the machine that's actually on your HTB/THM VPN connection
 You don't call these directly - Claude decides when to use them - but it
 helps to know what's in the box:
 
+- **`nmap`** - sweeps all 65,535 TCP ports first, then runs version detection
+  and default scripts on the open ones. The sweep adds a minute or two over a
+  VPN. If it can't finish, the scan falls back to the 1000 most common ports
+  and the coverage section says so.
+- **`rsync`** - lists the modules a daemon advertises. Names only.
 - **`ffuf` (dir mode)** - faster directory/file discovery than gobuster,
   with easy extension fuzzing (`.php,.txt,.bak`).
 - **`ffuf` (vhost mode)** - when a scan reveals a hostname like

@@ -82,6 +82,8 @@ RECON_SEVERITY = {
     "anonymous_ftp_login": "medium",
     "nfs_exports_listed": "medium",
     "anonymous_smb_share_readable": "medium",
+    # Names only: whether a module needs a password is not known.
+    "rsync_modules_listed": "low",
 }
 
 
@@ -217,6 +219,15 @@ def from_recon(report: dict) -> dict:
                 evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
                 validated=True, data={"port": port},
                 recommendation="Disable anonymous FTP unless the server is meant to be public."))
+        elif key_.startswith("rsync:") and key_[6:].isdigit():
+            port = int(key_[6:])
+            out.append(_finding(
+                target, "rsync_modules_listed", str(port),
+                severity=RECON_SEVERITY["rsync_modules_listed"],
+                title=f"rsync on port {port} lists its modules without a password",
+                evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
+                validated=True, data={"port": port},
+                recommendation="Set 'list = no' on modules and require 'auth users'."))
         elif key_ == "nfs":
             out.append(_finding(
                 target, "nfs_exports_listed", "",

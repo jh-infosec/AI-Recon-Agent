@@ -209,6 +209,9 @@ def _nmap_view(parsed: dict, script_chars: int | None) -> dict:
     # fit the budget, and where a name came from is the useful part.
     if parsed.get("cert_names"):
         out["cert_names"] = {str(k): v for k, v in parsed["cert_names"].items()}
+    for key in ("scope", "scope_note", "filtered_ports"):
+        if parsed.get(key):
+            out[key] = parsed[key]
     for host in parsed.get("hosts", []):
         for p in host.get("ports", []):
             if p.get("state") != "open":
@@ -1660,3 +1663,37 @@ def parse_ftp_listing(lines: list) -> list:
         else:
             out.append({"name": line, "dir": None, "size": None, "date": ""})
     return out
+
+
+# rsync's daemon prints each module as "%-15s\t%s": name, tab, comment. The
+# message of the day comes first on the same stream and has no fixed shape,
+# so only rows with that padding and tab count as modules.
+_RSYNC_MODULE = re.compile(r"^(?P<name>[^\s/][^\t\n]{0,99}?) *\t(?P<comment>[^\n]*)$",
+                           re.MULTILINE)
+
+
+def parse_rsync_modules(text: str) -> dict:
+    """Module names from `rsync --list-only rsync://host/`. Names only."""
+    out = []
+    for m in _RSYNC_MODULE.finditer(text or ""):
+        if len(m.group(0).split("\t", 1)[0]) < 15:
+            continue
+        out.append({"name": m.group("name").strip(),
+                    "comment": m.group("comment").strip()[:200]})
+        if len(out) >= MAX_LISTING:
+            break
+    return {"modules": out, "module_count": len(out)}
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def parse_searchsploit(text: str) -> dict:
+    """Titles and paths from searchsploit's table, without its colour codes."""
+    rows = []
+    for line in _ANSI.sub("", text or "").splitlines():
+        title, sep, path = line.rpartition("|")
+        title, path = title.strip(), path.strip()
+        if sep and title and "/" in path:
+            rows.append({"title": title[:200], "path": path[:120]})
+    return {"exploits": rows[:MAX_LISTING], "exploit_count": len(rows)}

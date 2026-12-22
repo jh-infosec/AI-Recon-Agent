@@ -1,0 +1,66 @@
+$ python agent.py --target 10.112.191.160
+[agent] v1.5.2 - target 10.112.191.160 authorized (thm). Starting...
+[agent] Reports: /home/kali/JH/AI-Recon-Agent/reports/20261222T155133+0000_10-112-191-160.md
+[claude] Starting with a service/version scan of the top 1000 ports. This shows which services are exposed, and that decides what we enumerate next.
+[tool] run_nmap({"ports": "top1000"})
+      $ /usr/bin/nmap -sV -sC -Pn -oX - --top-ports 1000 10.112.191.160
+      [+] 22/tcp open - ssh (OpenSSH 8.2p1 Ubuntu 4ubuntu0.13 [Ubuntu Linux; protocol 2.0])
+      [+] 111/tcp open - rpcbind (2-4 [RPC #100000])
+      [+] 139/tcp open - netbios-ssn (Samba smbd 4)
+      [+] 445/tcp open - netbios-ssn (Samba smbd 4)
+      [+] 873/tcp open - rsync ([protocol version 31])
+      [+] 2049/tcp open - nfs (3-4 [RPC #100003])
+[tool] run_nfs_enum({})
+      $ /usr/sbin/showmount -e 10.112.191.160
+      [+] export: /opt/conf -> *  (anyone)
+[tool] run_smb_enum({})
+      $ /usr/bin/smbclient -L //10.112.191.160 -N ; /usr/bin/rpcclient -U '' -N 10.112.191.160 -c querydominfo ; /usr/bin/rpcclient -U '' -N 10.112.191.160 -c enumdomusers ; /usr/bin/rpcclient -U '' -N 10.112.191.160 -c enumdomgroups ; /usr/bin/rpcclient -U '' -N 10.112.191.160 -c netshareenumall
+      [+] share: print$ (Disk) C:\var\lib\samba\printers
+      [+] share: shares (Disk) C:\opt\shares
+      [+] share: IPC$ (IPC) C:\tmp
+[tool] run_rpcinfo({})
+      $ /usr/sbin/rpcinfo -p 10.112.191.160
+      [+] rpc services: mountd, nfs, nfs_acl, nlockmgr, portmapper
+[tool] run_smb_share_list({"share": "shares"})
+      $ /usr/bin/smbclient //10.112.191.160/shares -N -c ls
+      [+] shares: dir temp (0 bytes)
+      [+] shares: dir data (0 bytes)
+[tool] searchsploit_lookup({"query": "rsync 3.1"})
+      $ /usr/bin/searchsploit 'rsync 3.1'
+[tool] searchsploit_lookup({"query": "OpenSSH 8.2p1"})
+      $ /usr/bin/searchsploit 'OpenSSH 8.2p1'
+[claude] I've covered every open service I have a tool for. The remaining gap is rsync on 873, which has no tool here, so I'll report it as a manual follow-up. Writing the report now.
+[agent] Session complete.
+Target 10.112.191.160 is an Ubuntu Linux host (OpenSSH 8.2p1) with no web server. Its attack surface is file-sharing services: NFS, SMB (Samba) and rsync. The share comment "VulnNet Business Shares" suggests a company-themed box.
+Findings:
+1. NFS (2049, with rpcbind/mountd on 111): the export /opt/conf is open to '*', so any client can mount it. NFS v3 trusts client-supplied UIDs, so this is a likely first foothold. Configuration directories often hold credentials, service configs and hints about other services such as rsync.
+2. SMB (139/445, Samba 4): a null session was accepted. It exposed the share 'shares' (comment "VulnNet Business Shares", path /opt/shares), plus print$ and IPC$. The top level of 'shares' lists two directories, 'temp' and 'data'. The listing only shows that they exist, so their contents are unread. The RPC user and group lists came back empty. That doesn't prove there are no users. Samba often restricts those queries even when share listing works.
+3. rsync (873, protocol 31): I have no rsync tool, so this is UNCOVERED by automated recon. Rsync daemons often expose named modules, sometimes without authentication. Listing them is a manual step.
+4. SSH (22): OpenSSH 8.2p1 Ubuntu has no matching searchsploit entries. It's a later pivot point once credentials turn up.
+5. searchsploit returned nothing for rsync 3.1 or OpenSSH 8.2p1. The route in is probably misconfiguration and exposed data, not a service CVE.
+How the pieces relate: /opt/conf (NFS), /opt/shares (SMB) and rsync all expose paths under /opt. They may be views of the same data. Material found in one service, such as usernames, passwords or file names, can unlock another (rsync with credentials, or SSH).
+Next steps by hand:
+- Mount the NFS export read-only and read it.
+- Browse the SMB 'shares' directories 'temp' and 'data' with smbclient.
+- List rsync modules and check for unauthenticated access.
+- Use any credentials you find against SSH, and against any authenticated rsync module.
+[agent] Coverage: 6/7 checks satisfied.
+   PASS  Port scan performed - nmap ran
+   PASS  SMB enumerated anonymously - anonymous enumeration returned data
+   PASS  SSH on 22 fingerprinted - nmap read the version and host keys, which is the whole of a read-only look at SSH
+   PASS  RPC services listed - nmap's rpcinfo script listed 20 registered programs
+   PASS  NFS exports listed - showmount listed the exports and who may mount them
+   PASS  SMB share shares contents listed - the top level was listed over the null session
+   UNCOVERED  Service on port 873 examined - rsync is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+      1 open port(s) UNCOVERED: no tool here examines them, so look at them by hand
+[agent] Change since last session:
+      No previous session recorded for this target - this is the baseline.
+[agent] 5 turns, 35,051 in / 2,626 out tokens, estimated $0.0518
+      27,000 of the input tokens were read from the prompt cache; without it this session would have cost about $0.0964
+      cost is an estimate - verify at https://www.anthropic.com/pricing
+[agent] Done. Reports:
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T155133+0000_10-112-191-160.md
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T155133+0000_10-112-191-160.html
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T155133+0000_10-112-191-160.json
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T155133+0000_10-112-191-160.findings.json
+[agent] Methodology incomplete: Service on port 873 examined

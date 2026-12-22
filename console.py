@@ -278,6 +278,10 @@ def highlights(tool_name: str, parsed: dict) -> list:
     out = []
 
     if tool_name == "run_nmap":
+        if parsed.get("scope") == "all":
+            out.append(f"all 65,535 TCP ports checked, {len(parsed.get('open_ports', []))} open")
+        if parsed.get("scope_note"):
+            out.append(f"!{parsed['scope_note']}")
         for host in parsed.get("hosts", []):
             for p in host.get("ports", []):
                 if p.get("state") != "open":
@@ -290,6 +294,9 @@ def highlights(tool_name: str, parsed: dict) -> list:
                     svc += "/ssl"
                 detail = f" ({' '.join(bits)})" if bits else ""
                 out.append(f"{p.get('port')}/{p.get('protocol') or 'tcp'} open - {svc}{detail}")
+        if parsed.get("filtered_ports"):
+            out.append("filtered (no answer): "
+                       + ", ".join(str(p) for p in parsed["filtered_ports"]))
         source = {}
         for port, names in (parsed.get("cert_names") or {}).items():
             for name in names:
@@ -411,6 +418,22 @@ def highlights(tool_name: str, parsed: dict) -> list:
             out.append("anonymous login refused")
         if parsed.get("error"):
             out.append(f"!{parsed['error'][:120]}")
+
+    elif tool_name == "run_rsync_list":
+        for m in parsed.get("modules", [])[:10]:
+            out.append(f"rsync module: {m.get('name')}"
+                       + (f" ({m['comment']})" if m.get("comment") else ""))
+        if parsed.get("answered") and not parsed.get("modules"):
+            out.append("no modules listed")
+
+    elif tool_name == "searchsploit_lookup":
+        for row in parsed.get("exploits", [])[:8]:
+            out.append(f"exploit-db: {row.get('title')}")
+        more = parsed.get("exploit_count", 0) - 8
+        if more > 0:
+            out.append(f"({more} more in the report)")
+        if parsed.get("exploit_count") == 0:
+            out.append("no matching titles")
 
     elif tool_name == "run_rpcinfo":
         if parsed.get("services"):

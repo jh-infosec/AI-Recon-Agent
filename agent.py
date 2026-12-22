@@ -114,9 +114,12 @@ Ground rules:
 - Every open service gets a first look, not just the web: FTP gets \
   run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \
   run_rpcinfo unless nmap already printed its rpcinfo table, NFS gets \
-  run_nfs_enum (export list), and SMB gets run_smb_enum and then \
+  run_nfs_enum (export list), rsync gets run_rsync_list, and SMB gets run_smb_enum and then \
   run_smb_share_list on each non-default disk share it found. A service \
   you did not look at is reported as UNCOVERED, so say why if you skip one.
+- Only look up a product version the service actually reported. nmap's \
+  "protocol version 31" for rsync is a protocol number, not rsync 3.1, and \
+  "no exploits found" for a version nobody confirmed proves nothing.
 - After EVERY tool result, explain in plain language what it means, why it \
   matters, and name the relevant concept. Map findings to a MITRE ATT&CK \
   technique and an HTB Academy module. Use this lookup so your pointers are \
@@ -144,14 +147,24 @@ Ground rules:
 TOOLS = [
     {
         "name": "run_nmap",
-        "description": "Service/version scan of the target with nmap (-sV -sC).",
+        "description": (
+            "Port scan plus service/version detection with nmap. By default it "
+            "sweeps all 65,535 TCP ports quickly, then runs -sV -sC on the open "
+            "ones, so one call is the whole scan. `scope` in the result says what "
+            "was really checked. `filtered_ports` did not answer: a firewall "
+            "covers them, which is worth noting but is not an open service."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "ports": {
                     "type": "string",
-                    "description": "'top1000' for --top-ports 1000, or a comma list like '22,80,443'.",
-                    "default": "top1000",
+                    "description": (
+                        "'all' (default) for every TCP port. 'top1000' misses "
+                        "services on unusual ports. A list like '22,80,443' is "
+                        "for a second look at known ports."
+                    ),
+                    "default": "all",
                 }
             },
         },
@@ -321,6 +334,19 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "run_rsync_list",
+        "description": (
+            "Lists the modules an rsync daemon advertises: names and comments. "
+            "READ-ONLY: it does not enter a module, so it reads no file names, "
+            "transfers nothing, and cannot tell you whether a module needs a "
+            "password. Say so when you report it."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"port": {"type": "integer", "description": "Normally 873."}},
+        },
+    },
+    {
         "name": "run_nfs_enum",
         "description": (
             "Lists NFS exports and which clients may mount them (showmount -e). "
@@ -440,7 +466,7 @@ TOOLS = [
 
 def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
     if name == "run_nmap":
-        return recon.run_nmap(target, ports=tool_input.get("ports", "top1000"))
+        return recon.run_nmap(target, ports=tool_input.get("ports", "all"))
     if name == "run_whatweb":
         return recon.run_whatweb(
             target, port=tool_input.get("port", 80), https=tool_input.get("https", False)
@@ -480,6 +506,8 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_ftp_enum(target, port=tool_input.get("port", 21))
     if name == "run_rpcinfo":
         return recon.run_rpcinfo(target)
+    if name == "run_rsync_list":
+        return recon.run_rsync_list(target, port=tool_input.get("port", 873))
     if name == "run_nfs_enum":
         return recon.run_nfs_enum(target)
     if name == "run_smb_share_list":

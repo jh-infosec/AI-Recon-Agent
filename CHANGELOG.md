@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.6.0] - 2026-12-22
+
+From the first live run of v1.5.2, against THM VulnNet Internal. UNCOVERED worked: rsync was open, no tool could look at it, and the report said so. But the agent only scanned nmap's top 1000 ports. An all-ports scan by hand found Redis on 6379 and Java RMI on 42929, and nothing in the report had said that any ports were left out.
+
+Changed: **the agent now checks every TCP port.** `run_nmap` sweeps all 65,535 quickly, then runs version detection on the open ones. The sweep took 70 seconds on that box. If it can't finish, the scan falls back to the top 1000 and says so.
+
+Added: **a coverage check for how much was scanned**, "Every TCP port checked". A narrower scan no longer passes quietly.
+
+Added: `run_rsync_list`, which lists an rsync daemon's modules. It doesn't enter a module, so it reads no file names and transfers nothing.
+
+Fixed: **a large nmap result could lose its port list.** Output was cut to its last 20,000 characters before the XML was parsed, which removes the opening tag, and the parse then failed. Kenobi, with seven services, was already at 16,717. The full output is now parsed and only the copy in the report is trimmed.
+
+Fixed: searchsploit results now show on the console. They were only in the report.
+
+Fixed: comparing two sessions no longer calls a port closed when the later scan didn't check it, or "NEW" when the later scan simply checked more. NFS helper ports that change at every boot are ignored.
+
+Changed: the prompt tells the agent to look up only versions a service reported. On this run it read rsync's "protocol version 31" as rsync 3.1 and searched for that.
+
+Tests: 27 new (1,171 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.5.2] - 2026-12-09
 
 Changed: **the terminal and the HTML reports now use ShadowSnip's colours**, so the two projects look like a set. The colours were sampled from ShadowSnip's own window and live in one new file, `theme.py`, which both the console and the report stylesheet read from.

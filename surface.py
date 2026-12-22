@@ -157,7 +157,7 @@ _AD_RANK = {name: len(AD_OUTCOMES) - i for i, name in enumerate(AD_OUTCOMES)}
 # is correct configuration and a result in itself, as with SMB and LDAP.
 SERVICE_OUTCOMES = ("ok", "refused", "blocked")
 _SERVICE_RANK = {"blocked": 0, "refused": 1, "ok": 2}
-SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rquotad"}
 MAX_SHARE_CHECKS = 5
 
@@ -188,6 +188,9 @@ def _dns_outcome(tool_input: dict, parsed: dict) -> str:
     return "partial" if answered else "blocked"
 
 
+SCAN_RANK = {"list": 1, "top1000": 2, "all": 3}
+
+
 def best_service_outcome(*outcomes: str) -> str:
     good = [o for o in outcomes if o in _SERVICE_RANK]
     return max(good, key=_SERVICE_RANK.get) if good else ""
@@ -213,6 +216,12 @@ def _nfs_outcome(parsed: dict) -> str:
     if parsed.get("header") or parsed.get("refused"):
         return "refused"
     return "blocked"
+
+
+def _rsync_outcome(parsed: dict) -> str:
+    if parsed.get("modules"):
+        return "ok"
+    return "refused" if parsed.get("answered") else "blocked"
 
 
 def _share_outcome(parsed: dict, result: dict = None) -> str:
@@ -336,6 +345,11 @@ class AttackSurface:
     # HTTP-speaking ports deliberately NOT treated as web services, with why.
     non_content_http: dict = field(default_factory=dict)
     scanned: bool = False                             # has nmap run at all
+    # v1.6.0: the widest port scan that ran, "all" | "top1000" | "list". Empty
+    # for reports from before the scan recorded it.
+    scan_scope: str = ""
+    scan_note: str = ""
+    rsync_ports: set = field(default_factory=set)
 
     # v1.5.0 footprinting. THM Kenobi had FTP, rpcbind and NFS open, none was
     # looked at, and the gate said 4/4 because it had no rule for them.
@@ -410,6 +424,10 @@ class AttackSurface:
 
         if tool_name == "run_nmap":
             self.scanned = True
+            scope = parsed.get("scope")
+            if scope in SCAN_RANK and SCAN_RANK[scope] > SCAN_RANK.get(self.scan_scope, 0):
+                self.scan_scope = scope
+                self.scan_note = str(parsed.get("scope_note") or "")
             for host in parsed.get("hosts", []):
                 for p in host.get("ports", []):
                     if p.get("state") != "open":
@@ -438,6 +456,8 @@ class AttackSurface:
                         self.ldap_open = True
                     if svc == "ftp" or (port == 21 and svc in ("", "ftp")):
                         self.ftp_ports.add(port)
+                    if svc == "rsync" or (port == 873 and svc in ("", "rsync")):
+                        self.rsync_ports.add(port)
                     if svc == "ssh":
                         self.ssh_ports[port] = bool(p.get("product") or p.get("version"))
                     if svc == "rpcbind" or port == 111:
@@ -517,6 +537,13 @@ class AttackSurface:
             except (TypeError, ValueError):
                 port = 21
             self._record_service(f"ftp:{port}", _ftp_outcome(parsed))
+
+        elif tool_name == "run_rsync_list":
+            try:
+                port = int(tool_input.get("port", 873))
+            except (TypeError, ValueError):
+                port = 873
+            self._record_service(f"rsync:{port}", _rsync_outcome(parsed))
 
         elif tool_name == "run_rpcinfo":
             self._record_service("rpc", _rpc_outcome(parsed))
@@ -698,7 +725,9 @@ class AttackSurface:
             "fingerprint_outcome": {
                 str(k): v for k, v in sorted(self.fingerprint_outcome.items())
             },
+            "scan_scope": self.scan_scope,
             "ftp_ports": sorted(self.ftp_ports),
+            "rsync_ports": sorted(self.rsync_ports),
             "nfs_open": self.nfs_open,
             "rpcbind_open": self.rpcbind_open,
             "smb_shares": list(self.smb_shares),
@@ -818,6 +847,9 @@ def coverage(surface: AttackSurface) -> list:
     if not surface.scanned:
         # Nothing else can be judged without a scan.
         return checks
+
+    if surface.scan_scope:
+        checks.append(_scope_check(surface))
 
     if not surface.open_ports:
         checks.append(
@@ -999,6 +1031,13 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "the banner was read and the anonymous login was refused, which is "
             "correct configuration and a result in itself"))
 
+    for port in sorted(surface.rsync_ports):
+        checks.append(_service_check(
+            f"rsync modules listed on {port}", f"rsync:{port}", surface,
+            f"port {port} runs rsync but its modules were never listed (run_rsync_list)",
+            "the daemon listed its modules without a password",
+            "the daemon answered and listed no modules"))
+
     for port, has_version in sorted(surface.ssh_ports.items()):
         if has_version:
             checks.append(Check(
@@ -1043,7 +1082,13 @@ def _claimed_ports(surface: "AttackSurface") -> set:
     claimed |= set(surface.ftp_ports) | set(surface.rpc_aux_ports)
     # SSH is claimed even without a version: a banner and host keys are all
     # a read-only look can get, and nmap already tried for both.
-    claimed |= set(surface.ssh_ports)
+    claimed |= set(surface.ssh_ports) | set(surface.rsync_ports)
+    # Windows hands out dynamic RPC endpoints from 49152 up, and an all-ports
+    # sweep finds a dozen of them. They are the service on 135, which is
+    # reported in its own right, so they are not a dozen more gaps.
+    if 135 in surface.open_ports:
+        claimed |= {p for p, label in surface.services.items()
+                    if p >= 49152 and (label or "").split(" ", 1)[0] == "msrpc"}
     if surface.dns_open:
         claimed.add(53)
     for port, label in surface.services.items():
@@ -1119,6 +1164,26 @@ def _did(name: str, now: bool, prior: bool, done_detail: str, missing_detail: st
         return Check(name, True, f"{done_detail} in a previous session{stamp}",
                      from_prior=True, state="prior")
     return Check(name, False, missing_detail, state="miss")
+
+
+def _scope_check(surface: "AttackSurface") -> Check:
+    """
+    Whether every TCP port was looked at. UNCOVERED can only speak for ports
+    the scan found: on THM VulnNet Internal the report said 6 of 7 while
+    Redis, on a port outside nmap's top 1000, went unmentioned.
+    """
+    name = "Every TCP port checked"
+    if surface.scan_scope == "all":
+        return Check(name, True, "all 65,535 TCP ports were swept and the open ones scanned "
+                     "in detail" + (f"; {surface.scan_note}" if surface.scan_note else ""),
+                     state="pass")
+    if surface.scan_note:
+        # The sweep was tried and could not be completed: not worth a retry.
+        return Check(name, False, surface.scan_note, state="partial")
+    seen = ("only the 1000 most common ports were checked" if surface.scan_scope == "top1000"
+            else "only a hand-picked list of ports was checked")
+    return Check(name, False, f"{seen}, so a service on any other port would not appear "
+                 f"in this report (run_nmap with ports='all')", state="miss")
 
 
 def _dns_check(surface: "AttackSurface") -> Check:

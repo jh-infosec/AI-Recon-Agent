@@ -266,7 +266,16 @@ stay that way until a box gives them something to do.
 
 - Terminal and HTML reports share one palette, sampled from ShadowSnip.
 
-## v1.6.0 - next
+## v1.6.0 - every port (shipped)
+
+- From THM VulnNet Internal: an all-ports sweep by default, a coverage check
+  for how much was scanned, and an rsync module listing.
+- UNCOVERED and Sonnet 5.5 both confirmed on a live run.
+
+## Next
+
+- UDP: SNMP (161) at least. Nothing here looks at UDP yet.
+- Redis is found but has no tool, so it shows as UNCOVERED.
 
 - ~~A run to confirm v1.1.0 and v1.2.0 live~~: done on 2026-10-27 (hunt 6 of 6
   findings delivered, purple one call with no corrections); it led to v1.2.1.

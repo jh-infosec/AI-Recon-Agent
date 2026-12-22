@@ -554,6 +554,34 @@ for it and would only burn a turn. Its detail is built from nmap's service
 label with everything but plain characters stripped, because that label came
 from the target.
 
+### Every port, or say which (v1.6.0)
+
+UNCOVERED can only speak for ports the scan found. On THM VulnNet Internal the
+agent scanned nmap's top 1000 and reported 6 of 7, while Redis on 6379 and
+Java RMI on 42929 were open and never mentioned, because neither port is in
+that list.
+
+`run_nmap` now does two passes by default: a plain sweep of all 65,535 TCP
+ports at 1000 packets a second, then `-sV -sC` on whatever was open. Running
+version detection across every port in one pass is what used to hit the
+wrapper's time limit. The result carries `scope` (`all`, `top1000` or `list`)
+and the gate has a check for it, "Every TCP port checked". Choosing a narrower
+scan is a miss and is handed back. A sweep that was tried and failed is
+`partial`, because repeating it would only cost time.
+
+The sweep's word is not taken for granted. nmap exits 0 after scanning no
+hosts at all, so an empty host list counts as a failed sweep and not as 65,535
+closed ports. More than 200 open ports usually means a firewall answering for
+everything, and falls back to the top 1000. If the second pass fails, the
+sweep's open ports are kept and their service names are marked as guesses.
+
+UDP is still not scanned, so "every TCP port" is as far as the claim goes.
+
+Two consequences in `state.py`. A port missing from a narrower scan is no
+longer reported as closed, and ports that appear in a wider one are "not seen
+before" and not "NEW". NFS helper services (mountd, nlockmgr) get random high
+ports at every boot, so the session comparison ignores them.
+
 The FTP wrapper is the one new tool that speaks the protocol itself (Python's
 `ftplib`) instead of running a binary, so what it sends is fixed in the code:
 USER and PASS for the RFC 1635 anonymous account, PASV, LIST and QUIT. A test

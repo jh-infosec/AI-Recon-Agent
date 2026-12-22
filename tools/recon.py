@@ -90,7 +90,7 @@ def _require_binary(name: str, apt_pkg: str) -> str:
     return path
 
 
-def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT) -> dict:
+def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> dict:
     try:
         proc = subprocess.run(
             cmd,
@@ -102,7 +102,7 @@ def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT) -> dict:
         return {
             "command": shlex.join(cmd),
             "returncode": proc.returncode,
-            "stdout": proc.stdout[-20000:],  # cap to keep reports/context sane
+            "stdout": proc.stdout[-max_stdout:],  # cap to keep reports/context sane
             "stderr": proc.stderr[-4000:],
             "timed_out": False,
         }
@@ -143,27 +143,107 @@ def _read_json_file(path: Path) -> str:
         return ""
 
 
-def run_nmap(target: str, ports: str = "top1000") -> dict:
+# nmap's XML has to be parsed whole. _run keeps the LAST 20,000 characters,
+# which cuts the opening tag off a long document, and Kenobi's seven services
+# already came to 16,717. The full text is parsed; only what goes into the
+# report is trimmed.
+NMAP_PARSE_CHARS = 5_000_000
+SWEEP_TIMEOUT = 300
+SWEEP_MIN_RATE = 1000
+# Some firewalls and honeypots answer on every port. Version-scanning
+# thousands of those would run out the clock and find nothing.
+MAX_SWEEP_PORTS = 200
+
+
+def _nmap(args: list, target: str, timeout: int) -> dict:
+    binary = _require_binary("nmap", "nmap")
+    r = _run([binary, *args, "-oX", "-", target], timeout=timeout,
+             max_stdout=NMAP_PARSE_CHARS)
+    r["parsed"] = parsers.parse_nmap_xml(r.get("stdout", ""))
+    r["stdout"] = (r.get("stdout") or "")[-MAX_OUTPUT_CHARS:]
+    return r
+
+
+def run_nmap(target: str, ports: str = "all") -> dict:
     """
-    Service/version scan. `ports` is either "top1000" (default,
-    --top-ports 1000) or a comma-separated list like "22,80,443".
+    Service/version scan.
+
+    "all" (default since v1.6.0) checks every TCP port with a fast sweep and
+    then runs -sV -sC on the open ones. "top1000" and a list like "22,80,443"
+    go straight to the detailed scan.
+
+    The default changed because of THM VulnNet Internal: Redis was open on
+    6379, which is not among nmap's top 1000 ports, so the agent never saw it
+    and reported the box as covered. The sweep that found it took 70 seconds.
+
+    parsed["scope"] records what was really checked ("all", "top1000" or
+    "list") and is what the coverage gate goes by. A sweep that fails falls
+    back to the top 1000 and says so.
     """
     assert_authorized(target)
     ports = validate_ports(ports)
-    binary = _require_binary("nmap", "nmap")
-
-    # -oX - emits XML on stdout. v0.4.0 parses this rather than handing the
-    # model truncated human-readable output; see parsers.parse_nmap_xml.
-    cmd = [binary, "-sV", "-sC", "-Pn", "-oX", "-"]
-    if ports == "top1000":
-        cmd += ["--top-ports", "1000"]
-    else:
-        cmd += ["-p", ports]
-    cmd.append(target)
-
-    result = _run(cmd, timeout=600)
-    result["parsed"] = parsers.parse_nmap_xml(result.get("stdout", ""))
+    if ports in ("1-65535", "0-65535"):
+        ports = "all"
+    detail = ["-sV", "-sC", "-Pn"]
+    if ports == "all":
+        return _nmap_all(target, detail)
+    which = ["--top-ports", "1000"] if ports == "top1000" else ["-p", ports]
+    result = _nmap(detail + which, target, 600)
+    if result["parsed"].get("hosts"):
+        result["parsed"]["scope"] = "top1000" if ports == "top1000" else "list"
     return result
+
+
+def _nmap_all(target: str, detail: list) -> dict:
+    sweep = _nmap(["-Pn", "-n", "-p-", "--min-rate", str(SWEEP_MIN_RATE)],
+                  target, SWEEP_TIMEOUT)
+    found = sweep["parsed"].get("open_ports", [])
+    usable = (not sweep["timed_out"] and sweep["returncode"] == 0
+              # nmap exits 0 after scanning nothing at all ("failed to determine
+              # route", 0 hosts scanned), which must not read as 65,535 closed
+              # ports. With -Pn a host that was scanned is always listed.
+              and bool(sweep["parsed"].get("hosts"))
+              and not sweep["parsed"].get("parse_error")
+              and not sweep["parsed"].get("parse_warning"))
+    filtered = sorted({p["port"] for h in sweep["parsed"].get("hosts", [])
+                       for p in h.get("ports", []) if p.get("state") == "filtered"})[:20]
+
+    def why(r: dict) -> str:
+        return " ".join((r.get("stderr") or "no usable output").split())[:120]
+
+    def combined(second: dict, scope: str, note: str = "") -> dict:
+        second["command"] = f"{sweep['command']} ; {second['command']}"
+        second["parsed"]["scope"] = scope
+        if note:
+            second["parsed"]["scope_note"] = note
+        if filtered:
+            second["parsed"]["filtered_ports"] = filtered
+        return second
+
+    if not usable or len(found) > MAX_SWEEP_PORTS:
+        note = (f"{len(found)} ports answered as open, which usually means a firewall "
+                f"answering for all of them" if usable else
+                f"the all-ports sweep did not finish ({why(sweep)})")
+        second = _nmap(detail + ["--top-ports", "1000"], target, 600)
+        if not second["parsed"].get("hosts"):
+            return combined(second, "top1000",
+                            f"nmap could not scan the target at all ({why(second)})")
+        return combined(second, "top1000",
+                        f"{note}, so only the 1000 most common ports were checked")
+    if not found:
+        sweep["parsed"]["scope"] = "all"
+        return sweep
+
+    second = _nmap(detail + ["-p", ",".join(str(p) for p in found)], target, 600)
+    if second["timed_out"] or second["parsed"].get("parse_error"):
+        # The sweep still knows which ports are open. Losing that because the
+        # slower scan failed would report a box with no services.
+        reason = why(second)
+        second["parsed"] = sweep["parsed"]
+        return combined(second, "all",
+                        f"the version scan failed ({reason}); service names are nmap's "
+                        f"guess from the port number, not something the service said")
+    return combined(second, "all")
 
 
 def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:
@@ -458,7 +538,10 @@ def searchsploit_lookup(query: str) -> dict:
     # '--' would be cleaner but searchsploit does not accept it; the leading
     # hyphen check in validate_search_term is what keeps this a search.
     cmd = [binary, term]
-    return _run(cmd, timeout=60)
+    r = _run(cmd, timeout=60)
+    if not r["timed_out"]:
+        r["parsed"] = parsers.parse_searchsploit(r.get("stdout") or "")
+    return r
 
 
 # --------------------------------------------------------------------------- #
@@ -818,6 +901,22 @@ def run_rpcinfo(target: str) -> dict:
     binary = _require_binary("rpcinfo", "rpcbind")
     r = _run([binary, "-p", target], timeout=NFS_TIMEOUT)
     r["parsed"] = parsers.parse_rpcinfo(r.get("stdout") or "")
+    return r
+
+
+def run_rsync_list(target: str, port: int = 873) -> dict:
+    """
+    List the modules an rsync daemon advertises. No module is entered, so no
+    file names are read, nothing is transferred, and the daemon never asks
+    for a password.
+    """
+    assert_authorized(target)
+    port = validate_web_port(port)
+    binary = _require_binary("rsync", "rsync")
+    r = _run([binary, "--list-only", "--contimeout=10", "--timeout=20",
+              f"rsync://{url_host(target)}:{port}/"], timeout=NFS_TIMEOUT)
+    r["parsed"] = {**parsers.parse_rsync_modules(r.get("stdout") or ""),
+                   "answered": r.get("returncode") == 0}
     return r
 
 

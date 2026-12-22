@@ -73,7 +73,7 @@ _BANNER_STRIP = re.compile(r"[^A-Za-z0-9 ._/()+:;,-]")
 # is this project's own text, so it can be validated against them, unlike a
 # service banner.
 _CHECK_NAME = re.compile(
-    r"^(Port scan performed"
+    r"^(Port scan performed|Every TCP port checked|rsync modules listed on \d{1,5}"
     r"|Open ports found"
     r"|DNS service enumerated"
     r"|Web service on \d{1,5} (fingerprinted|content-enumerated)"
@@ -317,6 +317,8 @@ def normalise(raw: dict) -> dict:
                 if h and is_vhost_candidate(h)
             ],
             "dns_open": bool(surface.get("dns_open")),
+            "scan_scope": (surface.get("scan_scope")
+                           if surface.get("scan_scope") in _SCAN_RANK else ""),
             "paths": paths,
         },
         "coverage": {
@@ -364,7 +366,7 @@ def _outcome_map(raw) -> dict:
 # v1.5.0 footprinting outcomes, keyed "ftp:21", "rpc", "nfs", "share:<name>".
 # A share name came from the target, so the key is re-validated on read.
 _SERVICE_OUTCOMES = {"ok", "refused", "blocked"}
-_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 
 
 def _service_outcome_map(raw) -> dict:
@@ -480,6 +482,22 @@ def load_latest(target: str, root: Path = STATE_DIR) -> dict | None:
 # --------------------------------------------------------------------------- #
 # comparison
 # --------------------------------------------------------------------------- #
+_SCAN_RANK = {"list": 1, "top1000": 2, "all": 3}
+# Portmapper helpers get a new random port every time a box starts, so a port
+# number that moved is the reboot and not a change to the target.
+_RPC_HELPERS = {"mountd", "nlockmgr", "status", "rquotad"}
+
+
+def _rank(surface: dict) -> int:
+    # Before v1.6.0 nothing was recorded, and the default was the top 1000.
+    return _SCAN_RANK.get(surface.get("scan_scope") or "top1000", 2)
+
+
+def _moving(services: dict) -> set:
+    return {p for p, label in services.items()
+            if p >= 32768 and (label or "").split(" ", 1)[0] in _RPC_HELPERS}
+
+
 def diff(previous: dict | None, current_surface: dict) -> dict:
     """
     What changed between a loaded snapshot and this session's surface.
@@ -497,6 +515,13 @@ def diff(previous: dict | None, current_surface: dict) -> dict:
     now_ports = set(current_surface.get("open_ports") or [])
     prev_services = {int(k): v for k, v in (before.get("services") or {}).items()}
     now_services = {int(k): v for k, v in (current_surface.get("services") or {}).items()}
+
+    prev_ports -= _moving(prev_services)
+    now_ports -= _moving(now_services)
+    # A port missing from a narrower scan was not looked at, which is not the
+    # same as closed. A new one in a wider scan may always have been there.
+    narrower = _rank(current_surface) < _rank(before)
+    wider = _rank(current_surface) > _rank(before)
 
     changed = []
     for port in sorted(prev_ports & now_ports):
@@ -527,7 +552,9 @@ def diff(previous: dict | None, current_surface: dict) -> dict:
         "ports_new": sorted(now_ports - prev_ports),
         # Only meaningful if this session actually scanned: a session that
         # never ran nmap has no opinion on whether a port disappeared.
-        "ports_gone": sorted(prev_ports - now_ports) if current_surface.get("scanned") else [],
+        "ports_gone": (sorted(prev_ports - now_ports)
+                       if current_surface.get("scanned") and not narrower else []),
+        "wider_scan": wider,
         "services_changed": changed,
         "hostnames_new": hostnames_new,
         "paths_new": new_paths,
@@ -598,7 +625,10 @@ def delta_summary(delta: dict) -> list:
         return ["Nothing changed since the previous session."]
     out = []
     if delta.get("ports_new"):
-        out.append(f"NEW open ports: {', '.join(str(p) for p in delta['ports_new'])}")
+        listed = ", ".join(str(p) for p in delta["ports_new"])
+        out.append(f"open ports not seen before: {listed} (this scan checked more ports "
+                   f"than the last one, so they may always have been open)"
+                   if delta.get("wider_scan") else f"NEW open ports: {listed}")
     if delta.get("ports_gone"):
         out.append(f"ports no longer open: {', '.join(str(p) for p in delta['ports_gone'])}")
     for change in delta.get("services_changed", []):
