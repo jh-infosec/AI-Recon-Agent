@@ -496,8 +496,12 @@ def _rank(surface: dict) -> int:
 
 
 def _moving(services: dict) -> set:
+    # Windows does the same with its dynamic RPC endpoints, from 49152 up.
+    def name(label):
+        return (label or "").split(" ", 1)[0]
     return {p for p, label in services.items()
-            if p >= 32768 and (label or "").split(" ", 1)[0] in _RPC_HELPERS}
+            if (p >= 32768 and name(label) in _RPC_HELPERS)
+            or (p >= 49152 and name(label) in ("msrpc", "ncacn_http"))}
 
 
 def diff(previous: dict | None, current_surface: dict) -> dict:

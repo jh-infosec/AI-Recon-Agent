@@ -594,6 +594,16 @@ v1.6.0 run found Redis, which v1.5.2 had not looked for, and the model wrote
 that the box "was probably redeployed". The session comparison had it right,
 but nothing in the prompt said the two scans were of different widths.
 
+The two passes can disagree, and the sweep wins (v1.6.3). An open port is one
+that answered, and a later silence doesn't undo that. On a second run against
+Attacktive Directory the version scan got replies from 17 of the 27 ports the
+sweep had found, and the tool reported 17. The model only recovered the rest
+because the previous session's port list was in its prompt. Missing ports now
+get one more version scan, and any that stay silent are kept as open with a
+note that their service name is a guess. The reverse gets a second look too:
+ports the sweep called filtered are only reported as such if the version scan
+agrees, because a lost reply and a firewall look the same.
+
 UDP is still not scanned, so "every TCP port" is as far as the claim goes.
 
 Two consequences in `state.py`. A port missing from a narrower scan is no

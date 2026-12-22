@@ -235,7 +235,9 @@ def _nmap_all(target: str, detail: list) -> dict:
         sweep["parsed"]["scope"] = "all"
         return sweep
 
-    second = _nmap(detail + ["-p", ",".join(str(p) for p in found)], target, 600)
+    # The filtered ports go along for a second look: on a lossy VPN a dropped
+    # reply looks the same as a firewall.
+    second = _nmap(detail + ["-p", _port_list({*found, *filtered})], target, 600)
     if second["timed_out"] or second["parsed"].get("parse_error"):
         # The sweep still knows which ports are open. Losing that because the
         # slower scan failed would report a box with no services.
@@ -244,7 +246,55 @@ def _nmap_all(target: str, detail: list) -> dict:
         return combined(second, "all",
                         f"the version scan failed ({reason}); service names are nmap's "
                         f"guess from the port number, not something the service said")
+    filtered = sorted(set(filtered) & _ports_in(second["parsed"], "filtered"))
+
+    # The sweep got an answer from every port in `found`. On THM Attacktive
+    # Directory the version scan then lost 10 of 27, DNS, SMB and the web
+    # server among them, and up to v1.6.2 they were dropped without a word.
+    missing = set(found) - set(second["parsed"].get("open_ports", []))
+    if missing:
+        third = _nmap(detail + ["-p", _port_list(missing)], target, 600)
+        second["command"] += f" ; {third['command']}"
+        _merge_ports(second["parsed"], third["parsed"])
+        missing -= set(third["parsed"].get("open_ports", []))
+    if missing:
+        _merge_ports(second["parsed"], sweep["parsed"], only=missing)
+        return combined(second, "all",
+                        f"{len(missing)} open port(s) answered the sweep but not the version "
+                        f"scan ({_port_list(missing)}); their service names are nmap's guess "
+                        f"from the port number")
     return combined(second, "all")
+
+
+def _port_list(ports) -> str:
+    return ",".join(str(p) for p in sorted(ports))
+
+
+def _ports_in(parsed: dict, state: str) -> set:
+    return {p["port"] for h in parsed.get("hosts", []) for p in h.get("ports", [])
+            if p.get("state") == state}
+
+
+def _merge_ports(into: dict, extra: dict, only: set = None) -> None:
+    """
+    Add the open ports in `extra` to a parsed scan of the same host. An open
+    answer replaces a closed or filtered one for the same port.
+    """
+    new = {p["port"]: p for h in extra.get("hosts", []) for p in h.get("ports", [])
+           if p.get("state") == "open" and (only is None or p["port"] in only)}
+    if not new:
+        return
+    if not into.get("hosts"):
+        into["hosts"] = [{**extra["hosts"][0], "ports": []}]
+    host = into["hosts"][0]
+    kept = [p for p in host["ports"] if p["port"] not in new]
+    host["ports"] = sorted(kept + list(new.values()), key=lambda p: p["port"])
+    into["open_ports"] = sorted({*into.get("open_ports", []), *new})
+    for name in extra.get("hostnames", []):
+        if name not in into.setdefault("hostnames", []):
+            into["hostnames"].append(name)
+    if extra.get("cert_names"):
+        into["cert_names"] = {**extra["cert_names"], **into.get("cert_names", {})}
 
 
 def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:

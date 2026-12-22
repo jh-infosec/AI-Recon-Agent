@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.3] - 2026-12-22 - stop losing ports between scans
+
+From a second run against THM Attacktive Directory. The coverage score was as expected and the summary was there, but the port count was wrong.
+
+Fixed: **open ports could vanish between the two port scans.** The sweep found 27 open ports. The version scan that follows only got answers from 17, and the tool reported 17. DNS, SMB, RDP and the web server were among the ten it dropped, and the coverage check still said every port had been checked. The agent recovered because it remembered the previous run. A first run would have missed them. Ports that go quiet are now scanned again, and if they stay quiet they're still listed as open, with a note.
+
+Fixed: ports are only called filtered if both scans agree. That run listed ten random high ports as filtered, which looks like packet loss and not a firewall.
+
+Fixed: Windows' dynamic RPC ports are left out of the session comparison, like the NFS helpers. They move around, and "ports no longer open" was reporting that as a change.
+
+Tests: 8 new (1,221 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.2] - 2026-12-22 - keep the summary after an early finish
 
 From a run against THM Attacktive Directory, a Windows domain controller. The all-ports scan found 26 open ports and the coverage check sent an early finish back for the first time on a live box.

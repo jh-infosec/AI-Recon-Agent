@@ -84,13 +84,16 @@ def test_the_live_box_is_seen_whole(nmap, by_hand):
     names = {n: svc for n, _, svc, _ in by_hand["high"]}
     opened = [(n, st, names.get(n, svc), "") for n, st, svc, _ in by_hand["sweep"]
               if st == "open"]
-    queue += [xml(by_hand["sweep"]), xml(opened)]
+    # v1.6.3 sends the filtered port along for a second look.
+    filtered = [r for r in by_hand["sweep"] if r[1] == "filtered"]
+    queue += [xml(by_hand["sweep"]), xml(opened + filtered)]
     r = recon.run_nmap(TARGET)
     p = r["parsed"]
     assert 6379 in p["open_ports"] and 42929 in p["open_ports"]
     assert p["scope"] == "all" and p["filtered_ports"] == [9090]
     assert "-p-" in calls[0] and "-sV" not in calls[0]
-    assert calls[1][calls[1].index("-p") + 1] == ",".join(str(n) for n, *_ in opened)
+    assert calls[1][calls[1].index("-p") + 1] == ",".join(
+        str(n) for n in sorted(n for n, *_ in opened + filtered))
 
     s = AttackSurface()
     s.ingest("run_nmap", {}, p, r)

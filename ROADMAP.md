@@ -282,6 +282,11 @@ stay that way until a box gives them something to do.
 - The early-finish return fired live for the first time, on THM Attacktive
   Directory, and the session then lost its summary. Fixed in recon and hunt.
 
+## v1.6.3 - no port lost between scans (shipped)
+
+- A second run on Attacktive Directory: the version scan lost 10 of the 27
+  ports the sweep had found. They're now rechecked and never dropped.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.
