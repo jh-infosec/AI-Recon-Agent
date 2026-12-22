@@ -277,14 +277,17 @@ stay that way until a box gives them something to do.
 - `ship.sh`, a Redis password check, and two fixes from the v1.6.0 live run
   (8 of 10 on VulnNet Internal, everything open accounted for).
 
+## v1.6.2 - keep the summary (shipped)
+
+- The early-finish return fired live for the first time, on THM Attacktive
+  Directory, and the session then lost its summary. Fixed in recon and hunt.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.
 
 - ~~A run to confirm v1.1.0 and v1.2.0 live~~: done on 2026-10-27 (hunt 6 of 6
   findings delivered, purple one call with no corrections); it led to v1.2.1.
-- The early-finish return still has not run live. Kenobi on v1.4.2 would have
-  tripped it under the v1.5.0 gate, so a rerun there is the obvious test.
 - Windows logs (v0.9.1), if the homelab gains a Windows box.
 
 ## Not planned

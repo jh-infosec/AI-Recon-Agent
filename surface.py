@@ -354,6 +354,7 @@ class AttackSurface:
     # for reports from before the scan recorded it.
     scan_scope: str = ""
     scan_note: str = ""
+    filtered_ports: set = field(default_factory=set)
     rsync_ports: set = field(default_factory=set)
     redis_ports: set = field(default_factory=set)
 
@@ -430,6 +431,8 @@ class AttackSurface:
 
         if tool_name == "run_nmap":
             self.scanned = True
+            self.filtered_ports |= {p for p in parsed.get("filtered_ports") or []
+                                    if isinstance(p, int)}
             scope = parsed.get("scope")
             if scope in SCAN_RANK and SCAN_RANK[scope] > SCAN_RANK.get(self.scan_scope, 0):
                 self.scan_scope = scope
@@ -741,6 +744,7 @@ class AttackSurface:
                 str(k): v for k, v in sorted(self.fingerprint_outcome.items())
             },
             "scan_scope": self.scan_scope,
+            "filtered_ports": sorted(self.filtered_ports),
             "ftp_ports": sorted(self.ftp_ports),
             "rsync_ports": sorted(self.rsync_ports),
             "redis_ports": sorted(self.redis_ports),
@@ -1114,7 +1118,7 @@ def _claimed_ports(surface: "AttackSurface") -> set:
     # reported in its own right, so they are not a dozen more gaps.
     if 135 in surface.open_ports:
         claimed |= {p for p, label in surface.services.items()
-                    if p >= 49152 and (label or "").split(" ", 1)[0] == "msrpc"}
+                    if p >= 49152 and (label or "").split(" ", 1)[0] in ("msrpc", "ncacn_http")}
     if surface.dns_open:
         claimed.add(53)
     for port, label in surface.services.items():

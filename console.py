@@ -233,6 +233,7 @@ def heading(text: str) -> str:
 # highlight extraction
 # --------------------------------------------------------------------------- #
 MAX_HIGHLIGHTS = 12
+MAX_PORT_LINES = 60
 
 def _path_rank(status) -> int:
     """
@@ -492,7 +493,10 @@ def highlights(tool_name: str, parsed: dict) -> list:
         else:
             out.append(f"!{first}.")
 
-    if len(out) > MAX_HIGHLIGHTS:
-        extra = len(out) - MAX_HIGHLIGHTS
-        out = out[:MAX_HIGHLIGHTS] + [f"...and {extra} more (full detail in the report)"]
+    # The port list is the point of a port scan. At 12 lines a domain
+    # controller had 16 of its 26 ports cut off the screen.
+    cap = MAX_PORT_LINES if tool_name == "run_nmap" else MAX_HIGHLIGHTS
+    if len(out) > cap:
+        extra = len(out) - cap
+        out = out[:cap] + [f"...and {extra} more (full detail in the report)"]
     return out

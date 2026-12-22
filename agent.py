@@ -93,6 +93,11 @@ MAX_FINISH_RETRIES = 2
 # look the same as one earned first time.
 MAX_GATE_RETURNS = 1
 
+# A model that stops talking without calling finish_session is asked for it,
+# once. On THM Attacktive Directory the gate returned the first finish, the
+# model did the missing step, and then ended its turn with nothing at all.
+MAX_FINISH_NUDGES = 1
+
 SYSTEM_PROMPT = f"""\
 You are a study assistant helping a cybersecurity student practice recon \
 and enumeration methodology on a target they are personally authorized to \
@@ -611,6 +616,28 @@ def main():
     finish_retries = 0
     gate_returns = 0
     gate_returned: list = []
+    finish_nudges = 0
+    # The summary the gate returned. It was complete and valid apart from the
+    # steps it skipped, so if a second one never comes, this one is used. Up
+    # to v1.6.1 it was thrown away and the report ended with no summary.
+    held: dict | None = None
+
+    def _use_held() -> bool:
+        if not held:
+            return False
+        report.log_incomplete(
+            "the model never finished again after being sent back for: "
+            + ", ".join(gate_returned), kept=True)
+        note = (f"(Written before the session went back for: {', '.join(gate_returned)}. "
+                f"Results after that point are in the timeline, not in this summary.)")
+        try:
+            report.log_final_summary({**held, "summary": f"{note}\n\n{held.get('summary', '')}"})
+        except Exception as exc:  # noqa: BLE001
+            print(console.bad(f"could not render the summary ({type(exc).__name__}: {exc})"))
+            return False
+        print(f"\n[agent] Using the summary written before the return.\n\n"
+              f"{note}\n\n{held.get('summary', '')}\n")
+        return True
 
     for _turn in range(MAX_TURNS):
         def _create(msgs=messages):
@@ -633,7 +660,8 @@ def main():
             response = call_with_retry(_create, on_retry=_note_retry)
         except Exception as e:  # noqa: BLE001
             print(explain(e))
-            report.log_incomplete(f"the API call failed: {type(e).__name__}")
+            if not _use_held():
+                report.log_incomplete(f"the API call failed: {type(e).__name__}")
             report.finalize_note()
             sys.exit(EXIT_ERROR)
 
@@ -693,6 +721,7 @@ def main():
                             and _turn < MAX_TURNS - 1):
                         gate_returns += 1
                         gate_returned = [g.name for g in gaps]
+                        held = payload
                         print(console.warn(
                             f"finish_session returned: {len(gaps)} step(s) never "
                             f"attempted - {', '.join(gate_returned)}"))
@@ -850,14 +879,26 @@ def main():
                 }
             )
         elif response.stop_reason != "tool_use":
-            # Claude stopped talking without calling finish_session - end gracefully.
-            break
+            # Claude stopped talking without calling finish_session.
+            if finish_nudges >= MAX_FINISH_NUDGES or _turn >= MAX_TURNS - 1:
+                break
+            finish_nudges += 1
+            print(console.warn("the model stopped without calling finish_session; asking for it"))
+            if not assistant_content:
+                messages.pop()   # an empty message is refused by the API
+            messages.append({"role": "user", "content": (
+                "You stopped without calling finish_session, so nothing has been saved. "
+                "Call it now with the complete payload, covering everything you found "
+                "including your most recent results.")})
 
     # --- coverage gate -----------------------------------------------------
     # Deterministic, and deliberately not a second model pass: the failure
     # being caught is a model declaring completion it did not reach, and
     # asking a model to check that is asking the faculty that just failed.
+    kept = False
     if not completed:
+        kept = _use_held()
+    if not completed and not kept:
         report.log_incomplete(
             "the model never called finish_session; the coverage table below "
             "still reflects what was actually done"
@@ -958,7 +999,10 @@ def main():
         if extra is not None and extra.exists():
             print(console.note(str(extra)))
 
-    if not completed:
+    if kept:
+        print("\n[agent] INCOMPLETE: the model never wrote a final summary, so the report "
+              "uses the one from before the coverage check sent it back.")
+    elif not completed:
         print(
             "\n[agent] INCOMPLETE: the session ended without finish_session, so the "
             "report has no summary or study pointers."

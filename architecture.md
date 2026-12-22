@@ -554,6 +554,20 @@ for it and would only burn a turn. Its detail is built from nmap's service
 label with everything but plain characters stripped, because that label came
 from the target.
 
+### What happens to a returned finish (v1.6.2)
+
+The gate returned its first live finish on THM Attacktive Directory. It was
+right to: two hostnames had never been fuzzed. The model did the fuzzing and
+then ended its turn without calling `finish_session` again, and the report had
+no summary, because the returned payload had been discarded. A check meant to
+improve a report had emptied it.
+
+Two things now stand behind a return. A model that stops without finishing is
+asked for it once. If that fails, or the API does, the returned payload is
+used, with a line saying which steps it was written before. The session still
+exits as incomplete. `hunt.py` sends findings back for their evidence in the
+same way and had the same hole, so it has the same fix.
+
 ### Every port, or say which (v1.6.0)
 
 UNCOVERED can only speak for ports the scan found. On THM VulnNet Internal the

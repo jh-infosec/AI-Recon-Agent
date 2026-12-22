@@ -320,6 +320,7 @@ def normalise(raw: dict) -> dict:
             "dns_open": bool(surface.get("dns_open")),
             "scan_scope": (surface.get("scan_scope")
                            if surface.get("scan_scope") in _SCAN_RANK else ""),
+            "filtered_ports": _ports(surface.get("filtered_ports")),
             "paths": paths,
         },
         "coverage": {
@@ -601,6 +602,9 @@ def kickoff_summary(previous: dict | None) -> str:
         lines.append(f"  open ports then: {shown}")
     else:
         lines.append("  open ports then: none recorded")
+    if surface.get("filtered_ports"):
+        lines.append("  filtered then (no answer): "
+                     + ", ".join(str(p) for p in surface["filtered_ports"][:20]))
     # Without this the model has no way to tell a wider scan from a changed box.
     # On THM VulnNet Internal it called Redis "new" and the machine "probably
     # redeployed", when the earlier scan had simply not looked at port 6379.

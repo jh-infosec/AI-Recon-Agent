@@ -410,7 +410,7 @@ class SessionReport:
                 f.write(f"- {name}\n")
             f.write("\n")
 
-    def log_incomplete(self, reason: str):
+    def log_incomplete(self, reason: str, kept: bool = False):
         """
         Record that the session ended without the model calling its finish
         tool, so the report says so rather than simply lacking a conclusion.
@@ -425,6 +425,10 @@ class SessionReport:
         self._incomplete = reason
         with open(self.path, "a", encoding="utf-8") as f:
             f.write("## Session incomplete\n\n")
+            if kept:
+                f.write(f"**{reason[:1].upper()}{reason[1:]}.** What follows is the "
+                        f"conclusion it wrote before that.\n\n")
+                return
             f.write(
                 f"**This session ended without a structured conclusion: {reason}**\n\n"
                 "The timeline above is what was gathered, but the findings, "
@@ -1146,7 +1150,7 @@ class HuntReport:
                     f.write(f"- {s}\n")
                 f.write("\n")
 
-    def log_incomplete(self, reason: str):
+    def log_incomplete(self, reason: str, kept: bool = False):
         """
         Record that the session ended without the model calling its finish
         tool, so the report says so rather than simply lacking a conclusion.
@@ -1161,6 +1165,10 @@ class HuntReport:
         self._incomplete = reason
         with open(self.path, "a", encoding="utf-8") as f:
             f.write("## Session incomplete\n\n")
+            if kept:
+                f.write(f"**{reason[:1].upper()}{reason[1:]}.** What follows is the "
+                        f"conclusion it wrote before that.\n\n")
+                return
             f.write(
                 f"**This session ended without a structured conclusion: {reason}**\n\n"
                 "The timeline above is what was gathered, but the findings, "

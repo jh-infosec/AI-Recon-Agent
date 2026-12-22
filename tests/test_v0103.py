@@ -100,6 +100,9 @@ def _run(tmp_path, monkeypatch, capsys, target):
                         stop_reason="tool_use", usage=None),
         SimpleNamespace(content=[SimpleNamespace(type="text", text="done")],
                         stop_reason="end_turn", usage=None),
+        # Since v1.6.2 a quiet model is asked for its summary once.
+        SimpleNamespace(content=[SimpleNamespace(type="text", text="still done")],
+                        stop_reason="end_turn", usage=None),
     ]
     monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: SimpleNamespace(
         messages=SimpleNamespace(create=lambda **kw: turns.pop(0))))

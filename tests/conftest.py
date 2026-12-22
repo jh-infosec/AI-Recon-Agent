@@ -17,4 +17,5 @@ import os
 # palette is pinned here; test_v152 reloads console with ShadowSnip on.
 os.environ["AI_RECON_THEME"] = "classic"
 
+from tests.test_v075 import session  # noqa: E402, F401
 from tests.test_v080 import corpus, pair, run  # noqa: E402, F401

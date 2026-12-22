@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6.2] - 2026-12-22 - keep the summary after an early finish
+
+From a run against THM Attacktive Directory, a Windows domain controller. The all-ports scan found 26 open ports and the coverage check sent an early finish back for the first time on a live box.
+
+Fixed: **a session sent back for missing steps could end with no summary.** The coverage check rightly returned the first finish because two hostnames had never been fuzzed. The agent did the work, then stopped without finishing again, and the summary it had already written was gone. It's now asked once to finish, and if it still doesn't, the earlier summary is used and labelled as such. The hunt had the same problem and has the same fix.
+
+Fixed: Windows' high-numbered RPC over HTTP ports count as part of RPC, like the plain RPC ones, instead of as a separate uncovered service.
+
+Fixed: filtered ports are remembered between sessions. On VulnNet Internal the agent called port 9090 new when the last run had seen it too.
+
+Changed: the console lists every open port. It used to stop after 11.
+
+Tests: 12 new (1,213 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.1] - 2026-12-22 - one-command releases, Redis check
 
 From the first live run of v1.6.0, which checked all 65,535 ports on THM VulnNet Internal and scored 8 of 10 with Redis and Java RMI correctly UNCOVERED.

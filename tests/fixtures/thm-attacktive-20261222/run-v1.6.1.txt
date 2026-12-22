@@ -1,0 +1,99 @@
+$ python agent.py --target 10.112.153.136
+[agent] v1.6.1 - target 10.112.153.136 authorized (thm). Starting...
+[agent] Reports: /home/kali/JH/AI-Recon-Agent/reports/20261222T164036+0000_10-112-153-136.md
+[claude] I'll start with a full TCP port sweep plus service/version detection. This shows what is exposed before I look at any single service.
+[tool] run_nmap({})
+      $ /usr/bin/nmap -Pn -n -p- --min-rate 1000 -oX - 10.112.153.136 ; /usr/bin/nmap -sV -sC -Pn -p 53,80,88,135,139,389,445,464,593,636,3268,3269,3389,5985,9389,47001,49664,49665,49666,49667,49673,49674,49675,49678,49681,49705 -oX - 10.112.153.136
+      [+] all 65,535 TCP ports checked, 26 open
+      [+] 53/tcp open - domain (Simple DNS Plus)
+      [+] 80/tcp open - http (Microsoft IIS httpd 10.0)
+      [+] 88/tcp open - kerberos-sec (Microsoft Windows Kerberos [server time: 2026-12-22 16:41:53Z])
+      [+] 135/tcp open - msrpc (Microsoft Windows RPC)
+      [+] 139/tcp open - netbios-ssn (Microsoft Windows netbios-ssn)
+      [+] 389/tcp open - ldap (Microsoft Windows Active Directory LDAP [Domain: spookysec.local, Site: Default-First-Site-Name])
+      [+] 445/tcp open - microsoft-ds
+      [+] 464/tcp open - kpasswd5
+      [+] 593/tcp open - ncacn_http (Microsoft Windows RPC over HTTP 1.0)
+      [+] 636/tcp open - tcpwrapped
+      [+] 3268/tcp open - ldap (Microsoft Windows Active Directory LDAP [Domain: spookysec.local, Site: Default-First-Site-Name])
+      [+] ...and 16 more (full detail in the report)
+[tool] run_smb_enum({})
+      $ /usr/bin/smbclient -L //10.112.153.136 -N ; /usr/bin/rpcclient -U '' -N 10.112.153.136 -c querydominfo ; /usr/bin/rpcclient -U '' -N 10.112.153.136 -c enumdomusers ; /usr/bin/rpcclient -U '' -N 10.112.153.136 -c enumdomgroups ; /usr/bin/rpcclient -U '' -N 10.112.153.136 -c netshareenumall
+      [+] anonymous enumeration refused (null session accepted, nothing readable)
+[tool] run_ldap_enum({})
+      $ /usr/bin/ldapsearch -x -LLL -H ldap://10.112.153.136 -s base -b '' namingContexts defaultNamingContext dnsHostName
+      [+] domain controller: AttacktiveDirectory.spookysec.local
+      [+] defaultNamingContext: DC=spookysec,DC=local
+      [+] rootDSE only - no directory search sent
+[tool] run_dns_enum({"domain": "spookysec.local"})
+      $ /usr/bin/dig @10.112.153.136 spookysec.local axfr ; /usr/bin/dig @10.112.153.136 spookysec.local NS ; /usr/bin/dig @10.112.153.136 spookysec.local A ; /usr/bin/dig @10.112.153.136 spookysec.local MX ; /usr/bin/dig @10.112.153.136 spookysec.local TXT ; /usr/bin/dig @10.112.153.136 -x 10.112.153.136
+      [+] zone transfer (AXFR) refused
+      [!] query did not reach the server: PTR (reverse)
+      [+] hostname: spookysec.local
+      [+] hostname: attacktivedirectory.spookysec.local
+[tool] run_whatweb({"port": 80})
+      $ /usr/bin/whatweb -a 3 --log-json=/tmp/tmpklq4vpdi/whatweb.json http://10.112.153.136:80
+      [+] Country: RESERVED, ZZ
+      [+] HTTPServer: Microsoft-IIS/10.0
+      [+] IP: 10.112.153.136
+      [+] Microsoft-IIS: 10.0
+      [+] Title: IIS Windows Server
+[tool] run_ldap_enum({"base_dn": "DC=spookysec,DC=local"})
+      $ /usr/bin/ldapsearch -x -LLL -H ldap://10.112.153.136 -s base -b '' namingContexts defaultNamingContext dnsHostName ; /usr/bin/ldapsearch -x -LLL -H ldap://10.112.153.136 -b DC=spookysec,DC=local -z 25 '(objectClass=user)' sAMAccountName description ; /usr/bin/ldapsearch -x -LLL -H ldap://10.112.153.136 -b DC=spookysec,DC=local -z 25 '(objectClass=computer)' name dNSHostName operatingSystem
+      [+] domain controller: AttacktiveDirectory.spookysec.local
+      [+] defaultNamingContext: DC=spookysec,DC=local
+      [+] anonymous search refused (bind required)
+[tool] run_gobuster({"port": 80})
+      $ /usr/bin/gobuster dir -u http://10.112.153.136:80 -w /usr/share/dirb/wordlists/common.txt -t 20
+      [!] This scan found NO paths at all.
+[claude] Gobuster found nothing. I'll check whether the site responds at all before I treat that as a real result.
+[tool] fetch_page({"path": "/"})
+      $ GET http://10.112.153.136:80/
+      [+] HTTP 200 http://10.112.153.136:80/
+      [+] title: IIS Windows Server
+      [+] Server: Microsoft-IIS/10.0
+      [+] comment: body { color:#000000; background-color:#0072C6; margin:0; } #container { margin-left:auto; margin-ri
+[tool] fetch_page({"path": "/robots.txt"})
+      $ GET http://10.112.153.136:80/robots.txt
+      [+] HTTP 404 http://10.112.153.136:80/robots.txt
+      [+] title: 404 - File or directory not found.
+      [+] Server: Microsoft-IIS/10.0
+      [+] comment: body{margin:0;font-size:.7em;font-family:Verdana, Arial, Helvetica, sans-serif;background:#EEEEEE;}
+      [!] finish_session returned: 2 step(s) never attempted - Virtual hosts fuzzed for attacktivedirectory.spookysec.local, Virtual hosts fuzzed for spookysec.local
+[tool] run_ffuf({"mode": "vhost", "domain": "spookysec.local"})
+      $ /usr/bin/ffuf -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt:FUZZ -u http://10.112.153.136:80/ -H 'Host: FUZZ.spookysec.local' -ac -t 40 -noninteractive -of json -o /tmp/tmpa_o6unjw/ffuf.json -maxtime 240
+      [!] No virtual hosts found.
+      [-] Job [1/1] :: 294 req/sec :: Duration: [0:00:14] :: Errors: 0 ::
+[agent] Coverage: 11/18 checks satisfied.
+   PASS  Port scan performed - nmap ran
+   PASS  Every TCP port checked - all 65,535 TCP ports were swept and the open ones scanned in detail
+   PASS  Web service on 80 fingerprinted - the tool ran and returned usable results
+   PASS  Web service on 80 content-enumerated - the scan found nothing, and a page fetch on this port returned HTTP 200, so the site was reached and genuinely has no further content to find
+   PASS  Port 5985 correctly excluded from web checks - WinRM (PowerShell remoting transport, not a web app) - directory enumeration would not be meaningful here
+   PASS  Port 47001 correctly excluded from web checks - Microsoft HTTPAPI httpd is a remote-access or management service, not a web application - directory enumeration would not be meaningful here
+   PASS  DNS service enumerated - a zone transfer was attempted and the server answered
+   PASS  SMB enumerated anonymously - the target refused anonymous enumeration, which is correct configuration and a result in itself
+   PASS  LDAP enumerated anonymously - the target refused anonymous enumeration, which is correct configuration and a result in itself
+   PASS  Virtual hosts fuzzed for attacktivedirectory.spookysec.local - vhost fuzzing ran against spookysec.local
+   PASS  Virtual hosts fuzzed for spookysec.local - vhost fuzzing ran against spookysec.local
+   UNCOVERED  Service on port 88 examined - kerberos-sec Microsoft Windows Kerberos is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 135 examined - msrpc Microsoft Windows RPC is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 464 examined - kpasswd5 is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 593 examined - ncacn_http Microsoft Windows RPC over HTTP 1.0 is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 3389 examined - ms-wbt-server Microsoft Terminal Services is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 9389 examined - mc-nmf .NET Message Framing is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+   UNCOVERED  Service on port 49673 examined - ncacn_http Microsoft Windows RPC over HTTP 1.0 is open but no tool in this agent examines it beyond nmap's banner; look at it by hand
+      7 open port(s) UNCOVERED: no tool here examines them, so look at them by hand
+      the coverage gate returned finish_session once; the model had stopped with 2 step(s) never attempted
+[agent] Change since last session:
+      No previous session recorded for this target - this is the baseline.
+[agent] 7 turns, 73,848 in / 3,559 out tokens, estimated $0.0836
+      59,384 of the input tokens were read from the prompt cache; without it this session would have cost about $0.1833
+      cost is an estimate - verify at https://www.anthropic.com/pricing
+[agent] Done. Reports:
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T164036+0000_10-112-153-136.md
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T164036+0000_10-112-153-136.html
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T164036+0000_10-112-153-136.json
+      /home/kali/JH/AI-Recon-Agent/reports/20261222T164036+0000_10-112-153-136.findings.json
+[agent] INCOMPLETE: the session ended without finish_session, so the report has no summary or study pointers.
+[agent] Methodology incomplete: Service on port 88 examined, Service on port 135 examined, Service on port 464 examined, Service on port 593 examined, Service on port 3389 examined, Service on port 9389 examined, Service on port 49673 examined
