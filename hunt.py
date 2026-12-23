@@ -377,6 +377,9 @@ def main():
               f"{held.get('summary', '')}\n")
         return True
 
+    # Ctrl+C ends the session early but still writes the report and, in recon,
+    # the saved state. Before v1.6.5 it was a traceback and both were lost.
+    stopped = False
     for _turn in range(MAX_TURNS):
         def _create(msgs=messages):
             # Two cache breakpoints: the system prompt (which caches the tools
@@ -396,6 +399,9 @@ def main():
 
         try:
             response = call_with_retry(_create, on_retry=_note_retry)
+        except KeyboardInterrupt:
+            stopped = True
+            break
         except Exception as exc:  # noqa: BLE001
             # A traceback through the SDK's httpx internals is not something
             # the operator wrote or can fix; the one useful sentence gets
@@ -515,6 +521,9 @@ def main():
                 started_at = report_mod.utc_now()
                 try:
                     result = dispatch_tool(block.name, block.input, args.logs)
+                except KeyboardInterrupt:
+                    stopped = True
+                    break
                 except Exception as e:  # noqa: BLE001
                     result = {
                         "command": "n/a", "returncode": None, "stdout": "",
@@ -550,6 +559,8 @@ def main():
                     }
                 )
 
+        if stopped:
+            break
         messages.append({"role": "assistant", "content": assistant_content})
 
         if finished:
@@ -586,11 +597,13 @@ def main():
                 "You stopped without calling finish_hunt, so nothing has been saved. "
                 "Call it now with the complete payload.")})
 
+    if stopped:
+        print("\n" + console.warn("stopped with Ctrl+C; writing up what was done so far"))
     kept = False
     if not completed:
         kept = _use_held()
     if not completed and not kept:
-        reason = (
+        reason = "it was stopped with Ctrl+C" if stopped else (
             "the model never called finish_hunt "
             f"(stopped after {len(messages)} messages / {MAX_TURNS} turn limit)"
         )

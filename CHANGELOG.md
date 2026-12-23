@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.6.5] - 2026-12-22 - second sandbox round: redirects, forged logs, Ctrl+C
+
+The first round tested the recon tools. This one went after everything around them: a trap host outside the allowlist, log lines written by an attacker, damaged files, and sessions cut short.
+
+Security fix: **a target could send WhatWeb to a host that isn't on the allowlist.** WhatWeb follows redirects anywhere by default, and the trap host was contacted through both a 302 and a meta refresh. It now stays on the same host. 130 attempts through every other tool and argument didn't reach the trap.
+
+Security fix: **an SSH username could rewrite the hunt's login summary.** The username in an sshd line is whatever the attacker typed. Logging in as `x from 1.2.3.4` blamed 1.2.3.4, `Accepted password for root from 8.8.8.8` was reported as a real root login, and a space in the name hid a brute force completely. The parser now reads the address from the end of the line, which the server writes, and only trusts messages from the right program.
+
+Fixed: a quote in a URL or user agent hid that request from the web log summary and the Sigma check. Encoded probes like `UNION%20SELECT` weren't marked suspicious.
+
+Fixed: "message repeated 5 times" lines counted as one failed login.
+
+Fixed: **Ctrl+C lost the session.** It ended in a traceback with no HTML, no JSON and nothing remembered. Recon and the hunt now stop and write up what was done.
+
+Fixed: a full disk crashed the session at the end. It now warns once and carries on, with the results on screen.
+
+Fixed: a log that is one giant line filled the memory. A 3 GB one now takes 16 MB.
+
+Fixed: a damaged state file could stop a session from starting.
+
+Fixed: a port nmap couldn't identify was reported UNCOVERED even after the FTP, rsync or Redis tool had examined it.
+
+Checked and fine: script tags in every field of the HTML reports, and NFS exports against a real NFS server, which the first round couldn't test.
+
+Tests: 26 new (1,265 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.4] - 2026-12-22 - sandbox testing: hostile servers and escape codes
 
 No live box this time. Every recon tool ran against real services in an isolated sandbox (vsftpd, Samba, BIND, OpenLDAP, nginx, Redis, rsync), then against servers built to misbehave. The parsers were also fed 14,400 damaged inputs.

@@ -23,14 +23,17 @@ dynamic content with html.escape() so a malicious banner can't inject markup
 or script into the report you open in your browser.
 """
 
+import contextlib
 import dataclasses
 import html
+import io
 import json
 import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import console
 import envelope
 import parsers
 import paths
@@ -146,6 +149,29 @@ def _json_events(events: list) -> list:
     return out
 
 
+@contextlib.contextmanager
+def _append_to(rep):
+    """
+    Collect one section and add it to the Markdown file. A full disk or an
+    unplugged drive costs that section and a warning, not the session: by now
+    its tools have run and its API calls are paid for (v1.6.5).
+    """
+    buf = io.StringIO()
+    yield buf
+    try:
+        with open(rep.path, "a", encoding="utf-8") as f:
+            f.write(buf.getvalue())
+    except OSError as e:
+        _write_failed(rep, rep.path, e)
+
+
+def _write_failed(rep, path, exc) -> None:
+    if not getattr(rep, "write_error", ""):
+        print(console.bad(f"could not write {path} ({exc}). Carrying on, but this "
+                          f"report will be incomplete; the results are on screen."))
+    rep.write_error = str(exc)
+
+
 def _write_json(path: Path, doc: dict) -> None:
     """
     Write atomically: a reader (or a crash) never sees half a file. The
@@ -153,10 +179,14 @@ def _write_json(path: Path, doc: dict) -> None:
     filesystem.
     """
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2, ensure_ascii=False, default=_jsonable)
-        f.write("\n")
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2, ensure_ascii=False, default=_jsonable)
+            f.write("\n")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class SessionReport:
@@ -208,7 +238,7 @@ class SessionReport:
                 "result": result,
             }
         )
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write(f"## Step {self._steps}: `{tool_name}`\n\n")
             f.write(f"**Input:** `{tool_input}`\n\n")
             f.write(f"**Command:** `{result.get('command', 'n/a')}`\n\n")
@@ -246,7 +276,7 @@ class SessionReport:
 
     def log_analysis(self, text: str):
         self._events.append({"type": "analysis", "text": text.strip()})
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("### Claude's analysis\n\n")
             f.write(text.strip() + "\n\n---\n\n")
 
@@ -265,7 +295,7 @@ class SessionReport:
             summary = {"summary": summary}
         self._summary = summary
 
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Summary & study pointers\n\n")
             f.write((summary.get("summary") or "").strip() + "\n\n")
 
@@ -305,7 +335,7 @@ class SessionReport:
         reason to run again is what is different.
         """
         self._state = {"previous": previous, "delta": delta_lines, "snapshot": snapshot}
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Change since last session\n\n")
             if previous:
                 f.write(
@@ -325,7 +355,7 @@ class SessionReport:
         for why it is code rather than a second model pass.
         """
         self._coverage = {"surface": surface, "checks": checks, "summary": summary}
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Methodology coverage\n\n")
             f.write(
                 f"{summary['satisfied']} of {summary['total']} checks satisfied"
@@ -378,7 +408,7 @@ class SessionReport:
     def log_telemetry(self, t: dict):
         """Record token usage and the estimated cost of the session."""
         self._telemetry = t
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Session cost\n\n")
             f.write(
                 f"- Model: {t['model']}\n"
@@ -402,7 +432,7 @@ class SessionReport:
         first time, and the exit code alone cannot tell them apart.
         """
         self._gate_returned = list(names)
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Finish returned by the coverage gate\n\n")
             f.write("The model called finish_session with these steps never "
                     "attempted, and was sent back once:\n\n")
@@ -423,7 +453,7 @@ class SessionReport:
         stop.
         """
         self._incomplete = reason
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Session incomplete\n\n")
             if kept:
                 f.write(f"**{reason[:1].upper()}{reason[1:]}.** What follows is the "
@@ -438,10 +468,14 @@ class SessionReport:
 
     def finalize_note(self):
         self.ended_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write(f"\n\n_Session ended (UTC): {self.ended_at}_\n")
-        self._render_html()
-        self._render_json()
+        for render, path in ((self._render_html, self.html_path),
+                             (self._render_json, self.json_path)):
+            try:
+                render()
+            except OSError as e:
+                _write_failed(self, path, e)
 
     # -------------------------------------------------------------- json render
     def to_json(self) -> dict:
@@ -1072,7 +1106,7 @@ class HuntReport:
             {"type": "tool", "step": self._steps, "tool": tool_name,
              "input": tool_input, "result": result}
         )
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write(f"## Step {self._steps}: `{tool_name}`\n\n")
             f.write(f"**Input:** `{tool_input}`\n\n")
             f.write(f"**Query:** `{result.get('command', 'n/a')}`\n\n")
@@ -1090,7 +1124,7 @@ class HuntReport:
 
     def log_analysis(self, text: str):
         self._events.append({"type": "analysis", "text": text.strip()})
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("### Analyst notes\n\n" + text.strip() + "\n\n---\n\n")
 
     def log_findings(self, summary):
@@ -1121,7 +1155,7 @@ class HuntReport:
             # looked finished and was not.
             return
 
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Hunt summary\n\n" + (body or "_(no narrative supplied)_") + "\n\n")
             if findings:
                 f.write("### Findings\n\n")
@@ -1163,7 +1197,7 @@ class HuntReport:
         stop.
         """
         self._incomplete = reason
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write("## Session incomplete\n\n")
             if kept:
                 f.write(f"**{reason[:1].upper()}{reason[1:]}.** What follows is the "
@@ -1178,10 +1212,14 @@ class HuntReport:
 
     def finalize_note(self):
         self.ended_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with open(self.path, "a", encoding="utf-8") as f:
+        with _append_to(self) as f:
             f.write(f"\n\n_Hunt ended (UTC): {self.ended_at}_\n")
-        self._render_html()
-        self._render_json()
+        for render, path in ((self._render_html, self.html_path),
+                             (self._render_json, self.json_path)):
+            try:
+                render()
+            except OSError as e:
+                _write_failed(self, path, e)
 
     def to_json(self) -> dict:
         """The whole hunt as data. See SCHEMA_VERSION and UNTRUSTED_NOTE."""

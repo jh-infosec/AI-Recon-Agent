@@ -293,6 +293,11 @@ stay that way until a box gives them something to do.
   sandbox. Fixed terminal escape codes from a target, sessions a slow server
   could hang, and several parser bugs.
 
+## v1.6.5 - second sandbox round (shipped)
+
+- WhatWeb kept on the allowlisted host, forged SSH usernames no longer fool the
+  hunt, and Ctrl+C or a full disk no longer loses the session.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.

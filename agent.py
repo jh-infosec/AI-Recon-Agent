@@ -639,6 +639,9 @@ def main():
               f"{note}\n\n{held.get('summary', '')}\n")
         return True
 
+    # Ctrl+C ends the session early but still writes the report and, in recon,
+    # the saved state. Before v1.6.5 it was a traceback and both were lost.
+    stopped = False
     for _turn in range(MAX_TURNS):
         def _create(msgs=messages):
             # Two cache breakpoints: the system prompt (which caches the tools
@@ -658,6 +661,9 @@ def main():
 
         try:
             response = call_with_retry(_create, on_retry=_note_retry)
+        except KeyboardInterrupt:
+            stopped = True
+            break
         except Exception as e:  # noqa: BLE001
             print(explain(e))
             if not _use_held():
@@ -782,6 +788,9 @@ def main():
                                                   block.input.get("port", 80), surface)
                     else:
                         result = dispatch_tool(block.name, block.input, args.target)
+                except KeyboardInterrupt:
+                    stopped = True
+                    break
                 except Exception as e:  # noqa: BLE001
                     result = {
                         "command": "n/a",
@@ -853,6 +862,8 @@ def main():
                     }
                 )
 
+        if stopped:
+            break
         messages.append({"role": "assistant", "content": assistant_content})
 
         if finished:
@@ -896,11 +907,15 @@ def main():
     # Deterministic, and deliberately not a second model pass: the failure
     # being caught is a model declaring completion it did not reach, and
     # asking a model to check that is asking the faculty that just failed.
+    if stopped:
+        print("\n" + console.warn("stopped with Ctrl+C; writing up what was done so far"))
     kept = False
     if not completed:
         kept = _use_held()
     if not completed and not kept:
         report.log_incomplete(
+            "it was stopped with Ctrl+C; the coverage table below shows what was done"
+            if stopped else
             "the model never called finish_session; the coverage table below "
             "still reflects what was actually done"
         )

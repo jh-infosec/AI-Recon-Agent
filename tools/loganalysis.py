@@ -26,6 +26,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 import regex
 
@@ -97,6 +98,20 @@ MAX_SUMMARY_LINE_CHARS = 8192   # one line with no newline cannot be a whole fil
 MAX_KEPT = 500                  # per list of examples kept for the output
 
 
+def _capped_lines(f, limit: int = MAX_SUMMARY_LINE_CHARS):
+    """
+    The lines of an open file, each cut at `limit` characters. A log that is
+    one endless line (a sparse or binary file) would otherwise be read into
+    memory whole.
+    """
+    while line := f.readline(limit):
+        if not line.endswith("\n"):
+            while rest := f.readline(limit):   # skip the rest of a long line
+                if rest.endswith("\n"):
+                    break
+        yield line
+
+
 class _LineStream:
     """
     Iterate a log file line by line under the summary bounds. `.truncated`
@@ -110,17 +125,7 @@ class _LineStream:
 
     def __iter__(self):
         with open(self.path, encoding="utf-8", errors="replace") as f:
-            while True:
-                line = f.readline(MAX_SUMMARY_LINE_CHARS)
-                if not line:
-                    return
-                if not line.endswith("\n"):
-                    # Over-long line: keep its head, skip the rest of it
-                    # without holding it in memory.
-                    while True:
-                        rest = f.readline(MAX_SUMMARY_LINE_CHARS)
-                        if not rest or rest.endswith("\n"):
-                            break
+            for line in _capped_lines(f):
                 if self.read >= MAX_SUMMARY_LINES:
                     self.truncated = True
                     return
@@ -197,7 +202,7 @@ def list_sources(workspace: str) -> dict:
     for p in files:
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
-                n = sum(1 for _ in f)
+                n = sum(1 for _ in _capped_lines(f))
             rel = p.name if root.is_file() else str(p.relative_to(root))
             rows.append(f"{rel}\t{p.stat().st_size} bytes\t{n} lines")
         except OSError as e:
@@ -221,7 +226,7 @@ def read_lines(workspace: str, source: str = "", start: int = 1, count: int = 10
 
     out = []
     with open(path, encoding="utf-8", errors="replace") as f:
-        for i, line in enumerate(f, start=1):
+        for i, line in enumerate(_capped_lines(f), start=1):
             if i < start:
                 continue
             if i >= start + count:
@@ -328,7 +333,7 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
     stopped_at = None
     deadline = time.monotonic() + SEARCH_BUDGET_S
     with open(path, encoding="utf-8", errors="replace") as f:
-        for i, line in enumerate(f, start=1):
+        for i, line in enumerate(_capped_lines(f), start=1):
             # Truncate BEFORE matching: it bounds the input, the timeout
             # bounds the work, and the budget covers the whole file rather
             # than each line, so a million slow-but-legal lines stop too.
@@ -363,15 +368,40 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
 
 
 # --- auth.log / syslog analysis ------------------------------------------- #
+# The username in an sshd line is whatever the client typed, spaces and all.
+# Until v1.6.5 these patterns searched the whole line and took the first
+# " from ", so a login as "x from 1.2.3.4" blamed 1.2.3.4, a login as
+# "Accepted password for root from 8.8.8.8" was reported as a successful root
+# login, and one with a space in it was not counted at all. Now the message
+# must come from the right program, match from its first character, and the
+# address is read from the END, which the server writes.
+_RE_TAG = re.compile(r"(?:^|\s)(?P<prog>[A-Za-z][\w./-]*)(?:\[\d+\])?:\s+(?P<msg>.*)$")
+_RE_REPEATED = re.compile(r"^message repeated (?P<n>\d{1,6}) times: \[ ?(?P<msg>.*)\]$")
+_SSH_END = r" from (?P<ip>\S+) port \d+(?: ssh\d?)?(?::.*)?$"
 _RE_FAILED = re.compile(
-    r"Failed password for (?:invalid user )?(?P<user>\S+) from (?P<ip>\S+)"
-)
-_RE_INVALID = re.compile(r"Failed password for invalid user (?P<user>\S+) from (?P<ip>\S+)")
-_RE_ACCEPTED = re.compile(
-    r"Accepted (?P<method>\w+) for (?P<user>\S+) from (?P<ip>\S+)"
-)
-_RE_SUDO = re.compile(r"sudo:\s+(?P<user>\S+)\s*:.*COMMAND=(?P<cmd>.+)$")
-_RE_NEWUSER = re.compile(r"new user: name=(?P<user>[^,]+)")
+    r"^Failed (?:password|keyboard-interactive/pam) for (?P<invalid>invalid user )?"
+    r"(?P<user>.*)" + _SSH_END)
+_RE_ACCEPTED = re.compile(r"^Accepted (?P<method>\S+) for (?P<user>\S+)" + _SSH_END)
+_RE_SUDO = re.compile(r"^(?P<user>\S+)\s*:.*?COMMAND=(?P<cmd>.+)$")
+_RE_NEWUSER = re.compile(r"^new user: name=(?P<user>[^,]+)")
+_SSHD = {"sshd", "sshd-session"}
+
+
+def _message(line: str) -> tuple:
+    """(program, message, times) for a syslog line; program is "" without a tag."""
+    m = _RE_TAG.search(line)
+    if not m or line.startswith(("Failed ", "Accepted ")):   # no syslog header
+        return "", line.strip(), 1
+    msg, times = m.group("msg").rstrip(), 1
+    if r := _RE_REPEATED.match(msg):
+        msg, times = r.group("msg").rstrip(), max(1, int(r.group("n")))
+    return m.group("prog").rsplit("/", 1)[-1], msg, times
+
+
+def _shown_user(name: str) -> str:
+    """A username as the summary prints it: quoted when it isn't a plain one."""
+    return name[:80] if re.fullmatch(r"[\w.@$-]+", name) else repr(name[:80])
+
 
 # Syslog timestamps carry no year: "Aug 19 10:00:11 host sshd[123]: ..."
 _RE_SYSLOG_TS = re.compile(
@@ -438,22 +468,26 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             prev_month = ts[0]
         key = (year_epoch, ts if ts is not None else (0, 0, 0, 0, 0), lineno)
 
-        if m := _RE_INVALID.search(line):
-            invalid_users.add(m.group("user"))
-        if m := _RE_FAILED.search(line):
-            ip = m.group("ip")
-            failed_by_ip[ip] += 1
-            failed_by_user[m.group("user")] += 1
-            events_by_ip.setdefault(ip, []).append((key, "fail"))
-        if m := _RE_ACCEPTED.search(line):
+        prog, msg, times = _message(line)
+        ssh = prog in _SSHD or not prog
+        if ssh and (m := _RE_FAILED.match(msg)):
+            ip, user = m.group("ip"), _shown_user(m.group("user"))
+            if m.group("invalid") and len(invalid_users) < MAX_KEPT:
+                invalid_users.add(user)
+            failed_by_ip[ip] += times
+            failed_by_user[user] += times
+            events_by_ip.setdefault(ip, []).append((key, "fail", times))
+        elif ssh and (m := _RE_ACCEPTED.match(msg)):
             ip = m.group("ip")
             if len(accepted) < MAX_KEPT:
                 accepted.append((m.group("method"), m.group("user"), ip))
-            events_by_ip.setdefault(ip, []).append((key, "success"))
-        if (m := _RE_SUDO.search(line)) and len(sudo_events) < MAX_KEPT:
-            sudo_events.append(f"{m.group('user')} ran {m.group('cmd').strip()[:200]}")
-        if (m := _RE_NEWUSER.search(line)) and len(new_users) < MAX_KEPT:
-            new_users.append(m.group("user").strip())
+            events_by_ip.setdefault(ip, []).append((key, "success", times))
+        elif prog == "sudo" and (m := _RE_SUDO.match(msg)):
+            if len(sudo_events) < MAX_KEPT:
+                sudo_events.append(f"{m.group('user')} ran {m.group('cmd').strip()[:200]}")
+        elif prog in ("useradd", "adduser") and (m := _RE_NEWUSER.match(msg)):
+            if len(new_users) < MAX_KEPT:
+                new_users.append(m.group("user").strip())
 
     # A source is flagged only if it accumulated BRUTE_FORCE_THRESHOLD failures
     # strictly BEFORE its first success. An administrator who logs in and then
@@ -465,9 +499,9 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     for ip, evs in events_by_ip.items():
         evs.sort(key=lambda e: e[0])
         fails_before = 0
-        for _key, kind in evs:
+        for _key, kind, times in evs:
             if kind == "fail":
-                fails_before += 1
+                fails_before += times
             else:  # success
                 if fails_before >= BRUTE_FORCE_THRESHOLD:
                     brute_then_success.append((ip, fails_before))
@@ -514,11 +548,29 @@ def auth_summary(workspace: str, source: str = "") -> dict:
 
 
 # --- web access log analysis ---------------------------------------------- #
+# Apache writes a quote inside a field as \\", so a field ends at the first
+# quote that is not escaped. Until v1.6.5 one quote in a URL or user agent made
+# the whole line unreadable here, which is an easy way to stay out of a report.
+_FIELD = r'"((?:[^"\\]|\\.)*)"'
 _RE_ACCESS = re.compile(
     r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] '
-    r'"(?P<method>\S+) (?P<path>\S+)[^"]*" (?P<status>\d{3}) (?P<size>\S+)'
-    r'(?: "[^"]*" "(?P<ua>[^"]*)")?'
+    + _FIELD.replace("((", "(?P<req>(") + r' (?P<status>\d{3}) (?P<size>\S+)'
+    + "(?: " + _FIELD + " " + _FIELD.replace("((", "(?P<ua>(") + ")?"
 )
+_RE_REQUEST = re.compile(r"^(?P<method>[A-Z]{2,20}) (?P<path>.*?)(?: HTTP/\d(?:\.\d)?)?$")
+
+
+def _request(req: str) -> tuple:
+    """(method, path). A request that isn't HTTP at all comes back as ("?", raw)."""
+    m = _RE_REQUEST.match(req)
+    return (m.group("method"), m.group("path")) if m else ("?", req)
+
+
+def _decoded(path: str) -> str:
+    """The path with its %-escapes undone twice, so an encoded probe still matches."""
+    return unquote_plus(unquote_plus(path))
+
+
 _SUSPICIOUS_PATH = re.compile(
     r"(\.\./|%2e%2e|/etc/passwd|union(\s|\+)+select|<script|\bor\s+1=1\b|"
     r"/\.git|/wp-login|/phpmyadmin|/admin\b|\.php\?|cmd=|/shell)",
@@ -592,7 +644,7 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
         by_ip[ip] += 1
         by_status[m.group("status")] += 1
         ua = m.group("ua") or ""
-        path_req = m.group("path")
+        method, path_req = _request(m.group("req"))
         for tool_name, pattern in KNOWN_TOOL_UAS:
             if pattern.search(ua):
                 seen = tools_seen.setdefault(tool_name, {"n": 0, "first": None, "last": None,
@@ -612,12 +664,12 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
                 break
         if _SCANNER_UA.search(ua) and len(scanners) < MAX_KEPT:
             scanners.add(f"{ip} ({ua[:60]})")
-        if _SUSPICIOUS_PATH.search(path_req):
+        if _SUSPICIOUS_PATH.search(path_req) or _SUSPICIOUS_PATH.search(_decoded(path_req)):
             suspicious_total += 1
             if len(suspicious) >= 50:   # only the first 50 are ever printed
                 continue
             flag = "  <-- HTTP 200!" if m.group("status") == "200" else ""
-            suspicious.append(f"{ip} {m.group('method')} {path_req[:120]} [{m.group('status')}]{flag}")
+            suspicious.append(f"{ip} {method} {path_req[:120]} [{m.group('status')}]{flag}")
 
     considered = total + unparsed
     lines = [f"Parsed {total} of {considered} non-empty lines."]
@@ -727,7 +779,7 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
         stats = {"timed": 0, "untimed": 0, "truncated": False}
         months, rows = [], []
         with open(path, encoding="utf-8", errors="replace") as f:
-            for lineno, line in enumerate(f, start=1):
+            for lineno, line in enumerate(_capped_lines(f), start=1):
                 if lineno > MAX_LINES_PER_SOURCE:
                     stats["truncated"] = True
                     break

@@ -609,6 +609,15 @@ with every read, so a server that sends one byte every few seconds never trips
 it. `fetch_page` and `run_ftp_enum` run under a total deadline, and the page
 tool keeps whatever had arrived.
 
+A redirect is a request to talk to another host, so it needs the allowlist's
+answer too. `fetch_page` always checked; WhatWeb follows redirects itself and
+went wherever the target pointed until v1.6.5 (`--follow-redirect=same-site`).
+Any new tool that wraps an HTTP client needs the same question asked of it.
+
+Log lines are partly written by the attacker (v1.6.5). In an sshd line the
+username is free text, so `auth_summary` requires the program tag, matches the
+message from its start and takes the address from its end.
+
 Results are cleaned once, in the agent loop (v1.6.4). `parsers.visible` turns
 control characters into text before a result reaches the screen, the report or
 the model. They're shown and not deleted, because an escape code planted in a

@@ -319,7 +319,8 @@ def normalise(raw: dict) -> dict:
             ],
             "dns_open": bool(surface.get("dns_open")),
             "scan_scope": (surface.get("scan_scope")
-                           if surface.get("scan_scope") in _SCAN_RANK else ""),
+                           if isinstance(surface.get("scan_scope"), str)
+                           and surface["scan_scope"] in _SCAN_RANK else ""),
             "filtered_ports": _ports(surface.get("filtered_ports")),
             "paths": paths,
         },
@@ -474,7 +475,7 @@ def load_latest(target: str, root: Path = STATE_DIR) -> dict | None:
         # RecursionError is a RuntimeError, not a ValueError, so a deeply
         # nested document used to escape this loop and take the whole history
         # with it rather than costing one run's memory.
-        except (OSError, ValueError, StateError, RecursionError):
+        except (OSError, ValueError, TypeError, StateError, RecursionError):
             continue
         data["source"] = path.name
         return data

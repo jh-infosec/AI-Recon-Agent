@@ -344,7 +344,10 @@ def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:
 
     with tempfile.TemporaryDirectory() as td:
         logfile = Path(td) / "whatweb.json"
-        cmd = [binary, "-a", "3", f"--log-json={logfile}", url]
+        # WhatWeb follows any redirect by default, so a target could send it
+        # to a host that is not on the allowlist. Same host only (v1.6.5).
+        cmd = [binary, "-a", "3", "--follow-redirect=same-site",
+               f"--log-json={logfile}", url]
         result = _run(cmd, timeout=120)
         result["parsed"] = parsers.parse_whatweb_json(_read_json_file(logfile))
     return result

@@ -670,6 +670,15 @@ class AttackSurface:
         if SERVICE_KEY.match(key):
             self.service_outcome[key] = best_service_outcome(
                 self.service_outcome.get(key, ""), outcome)
+            # The server spoke the protocol, so the port is that service whatever
+            # nmap called it. A slow scan can leave FTP on 2121 as a guess, and
+            # it was reported UNCOVERED after the FTP tool had examined it.
+            name, _, port = key.partition(":")
+            ports = {"ftp": self.ftp_ports, "rsync": self.rsync_ports,
+                     "redis": self.redis_ports}.get(name)
+            if ports is not None and port.isdigit() and outcome in ("ok", "refused"):
+                ports.add(int(port))
+                self.guessed.discard(int(port))
 
     def _record_enum_outcome(self, port: int, parsed: dict, result: dict) -> None:
         # The best outcome a port has seen this session wins: two gobuster runs

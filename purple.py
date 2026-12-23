@@ -147,7 +147,8 @@ def _hunt_texts(hunt: dict) -> list:
         if isinstance(ev, dict) and ev.get("type") == "tool":
             texts.append(str(ev.get("stdout") or ""))
     summary = hunt.get("summary") if isinstance(hunt.get("summary"), dict) else {}
-    for f in summary.get("findings") or []:
+    found = summary.get("findings")
+    for f in found if isinstance(found, list) else []:
         if isinstance(f, dict):
             texts.append(str(f.get("evidence") or ""))
     return texts

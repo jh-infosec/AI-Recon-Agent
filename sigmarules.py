@@ -168,8 +168,8 @@ def to_yaml(rules=RULES) -> str:
 # reading the lab logs into events
 # --------------------------------------------------------------------------- #
 _CLF = re.compile(
-    r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+)[^"]*" '
-    r'(?P<status>\d{3}) \S+(?: "(?P<ref>[^"]*)" "(?P<ua>[^"]*)")?')
+    r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] "(?P<method>\S+) (?P<uri>(?:[^"\\\s]|\\.)+)(?: (?:[^"\\]|\\.)*)?" '
+    r'(?P<status>\d{3}) \S+(?: "(?P<ref>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)")?')
 _KV = re.compile(r"\b([A-Z]+)=(\S*)")
 
 
