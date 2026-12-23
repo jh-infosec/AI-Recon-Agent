@@ -217,7 +217,7 @@ def test_a_contained_program_reaches_the_target_and_nothing_else():
     for i in (0, 1):
         threading.Thread(target=serve, args=(i,), daemon=True).start()
     ok, other = (s.getsockname()[1] for s in servers)
-    r = _contained(ok, sys.executable, "-c", CONNECT, "127.0.0.1", str(ok))
+    r = _contained(ok, sys.executable, "-c", CONNECT, "127.0.0.1", "{port}")
     if r.returncode == contained.UNAVAILABLE:
         pytest.skip("this system does not allow unprivileged network namespaces")
     assert r.stdout.strip() == "hello" and hits == [1, 0]
@@ -226,14 +226,19 @@ def test_a_contained_program_reaches_the_target_and_nothing_else():
     assert _contained(ok, sys.executable, "-c", "raise SystemExit(7)").returncode == 7
 
 
-def test_without_a_private_network_the_program_is_not_run(monkeypatch, tmp_path, capfd):
-    def no(*a):
-        raise OSError("not permitted")
-    monkeypatch.setattr(contained, "_isolate", no)
-    monkeypatch.setattr(contained, "_die_with_parent", lambda: None)
+def test_without_a_private_network_the_program_is_not_run(monkeypatch, tmp_path, capsys):
     mark = tmp_path / "ran"
-    assert contained._inside(None, 0, ["touch", str(mark)]) == contained.UNAVAILABLE
-    assert not mark.exists() and "not run" in capfd.readouterr().err
+    refused = (("a", lambda c, cmd: contained.UNAVAILABLE),)
+    monkeypatch.setattr(contained, "METHODS", refused)
+    assert contained.main(["127.0.0.1", "9", "--", "touch", str(mark)]) == contained.UNAVAILABLE
+    assert not mark.exists() and "not run" in capsys.readouterr().err
+
+
+def test_a_namespace_with_a_real_network_is_not_trusted(monkeypatch, tmp_path):
+    monkeypatch.setattr(contained.socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    mark = tmp_path / "ran"
+    assert contained._inside(None, ["touch", str(mark)]) == contained.UNAVAILABLE
+    assert not mark.exists()
 
 
 def test_a_share_that_points_elsewhere_is_named_and_not_followed(monkeypatch):

@@ -37,11 +37,18 @@ import json
 import os
 import sys
 
+if "--check" in sys.argv[1:]:
+    # Before anything that has to be installed: on a new machine the packages
+    # below are what is missing, and this is the command that says so.
+    import doctor
+    sys.exit(doctor.check())
+
 import anthropic
 
 import caching
 import completeness
 import console
+import doctor
 import parsers
 import paths
 import repeats
@@ -592,8 +599,13 @@ def main():
     parser.add_argument("--init", action="store_true",
                         help="Create the config, reports and state folders and an empty "
                              "allowlist, then exit. Never overwrites an existing allowlist.")
+    parser.add_argument("--check", action="store_true",
+                        help="Say which tools and wordlists this machine is missing and how "
+                             "to get them, then exit. Contacts nothing.")
     parser.add_argument("--version", action="version", version=f"ai-recon-agent {__version__}")
     args = parser.parse_args()
+    if args.check:               # reached only if main() is given its own argv
+        sys.exit(doctor.check())
 
     if args.init:
         created = paths.init_home()

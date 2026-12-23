@@ -72,3 +72,42 @@ def init_home() -> list:
             f.write(TARGETS_TEMPLATE)
         created.append(TARGETS_FILE)
     return created
+
+# Where a wordlist may live. safety.py enforces it and explains why.
+WORDLIST_ROOTS = (
+    Path("/usr/share/wordlists"),
+    Path("/usr/share/seclists"),
+    Path("/usr/share/dirb"),
+    Path("/usr/share/dirbuster"),
+    # Where people put a SecLists clone on systems that don't package it.
+    Path("/usr/share/SecLists"),
+    Path("/opt/SecLists"),
+    Path("/opt/seclists"),
+    Path.home() / "SecLists",
+    Path.home() / "seclists",
+    WORDLISTS_DIR,
+)
+
+# Kali's paths, which the defaults and the model both use.
+COMMON_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
+SUBDOMAIN_WORDLIST = "/usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt"
+_KALI_SECLISTS = Path("/usr/share/seclists")
+_DIRB_COMMON = Path("/usr/share/dirb/wordlists/common.txt")
+
+
+def relocate_wordlist(path: str) -> str:
+    """
+    The same list where this system keeps it. Only a path that does not exist
+    is changed, and what comes back still has to pass safety.resolve_wordlist.
+    """
+    if Path(path).exists():
+        return path
+    clones = [r for r in WORDLIST_ROOTS if r.name.lower() == "seclists"]
+    options = []
+    if path == COMMON_WORDLIST:
+        options = [_DIRB_COMMON,
+                   *(c / "Discovery/Web-Content/common.txt" for c in clones)]
+    elif _KALI_SECLISTS in Path(path).parents:
+        inside = Path(path).relative_to(_KALI_SECLISTS)
+        options = [c / inside for c in clones]
+    return next((str(o) for o in options if o.is_file()), path)

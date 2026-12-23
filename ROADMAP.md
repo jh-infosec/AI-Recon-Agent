@@ -320,6 +320,11 @@ stay that way until a box gives them something to do.
 - Tested on a real (Samba) domain controller: signing, clock, policy, SRV
   records, whole descriptions, and no more following shares to other machines.
 
+## v1.8.2 - other Linux systems (shipped)
+
+- `--check`, wordlists found wherever they are, and bubblewrap as a second way
+  to contain the SMB share tool. Tested on Ubuntu 22.04, 24.04 and 26.04.
+
 ## Next
 
 - A live run on a Windows domain controller, to confirm v1.8.0 there.

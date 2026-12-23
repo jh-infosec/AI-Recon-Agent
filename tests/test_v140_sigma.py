@@ -48,6 +48,7 @@ def run1():
 # --------------------------------------------------------------------------- #
 # the rules are valid Sigma
 # --------------------------------------------------------------------------- #
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="pysigma needs Python 3.11")
 def test_pysigma_accepts_every_rule():
     from sigma.collection import SigmaCollection
     col = SigmaCollection.from_yaml(sr.to_yaml())

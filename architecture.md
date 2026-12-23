@@ -645,6 +645,11 @@ connection is handed out and joined to the allowlisted address. It fails
 closed. Any future tool that can be told where to go next by a server belongs
 in it.
 
+Other systems (v1.8.2). `doctor.py` is imported before the packages in
+requirements.txt, because a machine without them is the one that needs it, so
+it may only use the standard library and modules that do the same. Wordlist
+locations live in `paths.py` for that reason; `safety.py` still enforces them.
+
 Named sites (v1.7.0). The web tools take a `vhost`, which is a header and never
 an address: the URL is always built from the allowlisted target, and
 `validate_vhost` refuses anything but a plain hostname. When a named site

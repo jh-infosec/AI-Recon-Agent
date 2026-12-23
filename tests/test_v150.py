@@ -355,7 +355,8 @@ def test_share_listing_sends_only_ls(allow, monkeypatch):
     monkeypatch.setattr(recon, "_run", fake_run)
     r = recon.run_smb_share_list("10.9.9.9", "anonymous")
     cmd = seen["cmd"]
-    assert cmd[cmd.index("--") + 2:] == ["//10.9.9.9/anonymous", "-N", "-c", "ls", "-I", "127.0.0.1"]
+    assert cmd[cmd.index("--") + 2:] == ["//10.9.9.9/anonymous", "-N", "-c", "ls", "-I", "127.0.0.1",
+                                      "-p", "{port}"]
     assert r["parsed"]["share"] == "anonymous"
 
 

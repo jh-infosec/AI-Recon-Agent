@@ -43,7 +43,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import ad
+import doctor
 import parsers  # noqa: E402
+from paths import COMMON_WORDLIST, SUBDOMAIN_WORDLIST
 from safety import (
     NotAuthorizedError,
     assert_authorized,
@@ -77,11 +79,9 @@ FFUF_MAXTIME = 240
 FUZZ_THREADS = "40"
 GOBUSTER_THREADS = "20"
 DEFAULT_TIMEOUT = 300  # seconds
-DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
+DEFAULT_WORDLIST = COMMON_WORDLIST
 # Common on Kali/Parrot via the seclists package - used for vhost/subdomain fuzzing.
-DEFAULT_VHOST_WORDLIST = (
-    "/usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt"
-)
+DEFAULT_VHOST_WORDLIST = SUBDOMAIN_WORDLIST
 
 
 class ToolNotInstalledError(RuntimeError):
@@ -92,8 +92,9 @@ def _require_binary(name: str, apt_pkg: str) -> str:
     path = shutil.which(name)
     if not path:
         raise ToolNotInstalledError(
-            f"'{name}' isn't installed or not on PATH. On Kali/Parrot: "
-            f"`sudo apt install {apt_pkg}`."
+            f"'{name}' isn't installed or not on PATH. To get it: "
+            f"{doctor.install_hint(name, apt_pkg)}. `python agent.py --check` lists "
+            f"everything that is missing."
         )
     return path
 
@@ -618,7 +619,7 @@ def run_dns_enum(target: str, domain: str = "") -> dict:
     the target's DNS service directly.
     """
     assert_authorized(target)
-    binary = _require_binary("dig", "dnsutils (or bind9-dnsutils)")
+    binary = _require_binary("dig", "bind9-dnsutils")
 
     domain = domain.strip()
     if domain:
@@ -1314,7 +1315,8 @@ def run_smb_share_list(target: str, share: str) -> dict:
     # A share can be a pointer to another machine (DFS), and smbclient follows
     # it there. contained.py gives it a network with only the target in it.
     cmd = [smb, f"//{target}/{share}", "-N", "-c", "ls"]
-    r = _run([sys.executable, str(CONTAINED), target, "445", "--", *cmd, "-I", "127.0.0.1"],
+    r = _run([sys.executable, str(CONTAINED), target, "445", "--", *cmd,
+              "-I", "127.0.0.1", "-p", "{port}"],
              timeout=SMB_TIMEOUT)
     r["command"] = shlex.join(cmd)
     text = f"{r.get('stdout') or ''}\n{r.get('stderr') or ''}"

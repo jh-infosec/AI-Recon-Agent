@@ -50,13 +50,7 @@ ALLOWED_PLATFORMS = {"htb", "thm", "homelab"}
 # line is transmitted to the target, so an unconstrained path turns any
 # readable file into an exfiltration channel. Existence is not a constraint;
 # location is.
-ALLOWED_WORDLIST_ROOTS = (
-    Path("/usr/share/wordlists"),
-    Path("/usr/share/seclists"),
-    Path("/usr/share/dirb"),
-    Path("/usr/share/dirbuster"),
-    paths.WORDLISTS_DIR,
-)
+ALLOWED_WORDLIST_ROOTS = paths.WORDLIST_ROOTS
 
 # One extension may have two parts (.tar.gz): v1.0.1 refused the whole list
 # over that one entry on a live run, and the model had to drop it and retry.
@@ -191,11 +185,13 @@ def resolve_wordlist(path: str) -> Path:
     if not raw:
         raise NotAuthorizedError("No wordlist path supplied.")
 
-    candidate = Path(raw).expanduser()
+    candidate = Path(paths.relocate_wordlist(raw)).expanduser()
     try:
         candidate = candidate.resolve(strict=True)
     except (OSError, RuntimeError) as e:
-        raise NotAuthorizedError(f"Wordlist '{raw}' could not be resolved: {e}") from e
+        raise NotAuthorizedError(
+            f"Wordlist '{raw}' could not be resolved: {e}. `python agent.py --check` "
+            f"says how to get the usual ones.") from e
 
     if not candidate.is_file():
         raise NotAuthorizedError(f"Wordlist '{raw}' is not a regular file.")

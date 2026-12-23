@@ -79,8 +79,11 @@ would defeat the purpose of a *study* tool.
 ## Setup
 
 ```bash
-# 1. Recon tools (Kali/Parrot ship with most; on other distros install manually)
-sudo apt install nmap gobuster whatweb ffuf exploitdb seclists dnsutils snmp
+# 1. Recon tools. Kali and Parrot ship with most. On any Linux this says what is
+#    missing and the command to install it:
+python3 agent.py --check
+#    On Kali:
+sudo apt install nmap gobuster whatweb ffuf exploitdb seclists bind9-dnsutils snmp
 
 # 2. Python deps
 pip install -r requirements.txt
@@ -113,6 +116,19 @@ Installed, the allowlist, reports, state and generated wordlists live in
 `~/.local/share/ai-recon-agent/` (or `$XDG_DATA_HOME/ai-recon-agent`). Run from
 the repository, they stay in the repository as before. Set `AI_RECON_HOME` to
 put them anywhere else.
+
+### Other Linux systems
+
+Kali is what it is written for. It is also tested on Ubuntu 22.04, 24.04 and
+26.04. Debian and Mint are close to those; Fedora, Arch and openSUSE have
+install hints in `--check` and have not been tested. It needs Python 3.10 or
+newer. `exploitdb` and `seclists` are not in Ubuntu's packages, and `--check`
+says where to get them.
+
+From 23.10 Ubuntu can stop a normal user's program from setting up a private
+network, which the SMB share tool needs so that it cannot be sent to another
+machine. If yours does, `--check` says so and how to allow it. Everything else
+works without it.
 
 Run this from the machine that's actually on your HTB/THM VPN connection
 (e.g. your Kali VM) - the script doesn't manage the VPN for you.

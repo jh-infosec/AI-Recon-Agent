@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.8.2] - 2026-12-23 - other Linux systems
+
+Added: `python agent.py --check` says which tools, Python packages and wordlists this machine is missing and gives the command to get them. It works before anything is installed, contacts nothing and never shows the API key.
+
+Added: wordlists are found where other systems keep them: the `dirb` package's folder, or a SecLists clone in your home folder, `/opt` or `/usr/share`.
+
+Added: a second way to make the private network the SMB share tool needs. Ubuntu can refuse the built-in one to a normal user, and bubblewrap is tried next. If both are refused the share is still not listed.
+
+Fixed: the install hints named `dnsutils`, which no longer exists on Ubuntu 26.04.
+
+Tested on fresh installs of Ubuntu 22.04 and 26.04 as a normal user, installing with the command `--check` printed. Ubuntu's own block on private networks couldn't be switched on in the sandbox, so that path is tested by turning the built-in method off. Debian, Fedora, Arch and openSUSE have not been run.
+
+Tests: 18 new (1,386 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.8.0] - 2026-12-23 - Active Directory, tested on a real domain controller
 
 Built and tested against Samba running as a domain controller: DNS, Kerberos, LDAP, SMB, 46 accounts and a set of planted facts. v1.7.0 brought back 5 of 15 of them with default settings and 6 with the directory left open. This version brings back 14 and 15. The one it misses is the computer list, which the default server hides from strangers. It hasn't been run against real Windows since these changes.
