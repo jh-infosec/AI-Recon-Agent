@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.7.0] - 2026-12-23 - named sites: open what the box hides behind a hostname
+
+Four rounds of testing asked whether the agent breaks. This one asked what a careful person would find that it can't. On a benchmark box with twelve things planted behind hostnames, odd headers, old TLS and SNMP, v1.6.7 could reach none of them. This version reaches all twelve. The box was built around these gaps, so read that as "the gaps are closed", not as a score for every machine.
+
+Added: **`vhost` on whatweb, gobuster, ffuf and `fetch_page`.** Most Hack The Box machines redirect to a name like `box.htb` and serve their content only there. The agent could find `dev.box.htb` and had no way to open it. The connection still goes to the allowlisted address and only the Host header changes. 76 attempts to turn that into a way off the allowlist reached nothing.
+
+Added: a coverage check for every named site found, so discovering one and not looking inside is a MISS.
+
+Added: `run_snmp_check`, the first look at UDP. It asks port 161 for its description with the default string `public` and nothing else. Needs `sudo apt install snmp`.
+
+Changed: `fetch_page` passes on every unusual header, up to 4,000 characters of a plain text file (it was 600), paths quoted in scripts, and lab hostnames written in the page. It can also open old TLS 1.0 sites.
+
+Changed: a port nmap couldn't name counts as a web port once it serves a page.
+
+Changed: a session may take 24 turns (it was 16) and the model is told when four are left. A box with several sites will cost more than before.
+
+Tests: 24 new (1,345 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.7] - 2026-12-23 - fourth sandbox round: a whole engagement checked against the answers
 
 A real recon session, an innocent user at a similar address and an SSH password attack, all against one box, then the hunt and purple tools checked against what really happened.

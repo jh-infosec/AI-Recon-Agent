@@ -80,7 +80,7 @@ would defeat the purpose of a *study* tool.
 
 ```bash
 # 1. Recon tools (Kali/Parrot ship with most; on other distros install manually)
-sudo apt install nmap gobuster whatweb ffuf exploitdb seclists dnsutils
+sudo apt install nmap gobuster whatweb ffuf exploitdb seclists dnsutils snmp
 
 # 2. Python deps
 pip install -r requirements.txt
@@ -127,12 +127,15 @@ helps to know what's in the box:
   VPN. If it can't finish, the scan falls back to the 1000 most common ports
   and the coverage section says so.
 - **`rsync`** - lists the modules a daemon advertises. Names only.
+- **SNMP** - asks UDP 161 for its description with the default `public`. Never
+  guesses another string.
 - **Redis** - sends `PING` to see whether a password is needed. Never tries one.
 - **`ffuf` (dir mode)** - faster directory/file discovery than gobuster,
   with easy extension fuzzing (`.php,.txt,.bak`).
 - **`ffuf` (vhost mode)** - when a scan reveals a hostname like
   `something.htb`, Claude fuzzes the `Host` header to find hidden virtual
-  hosts. Add discovered vhosts to your `/etc/hosts` to browse them.
+  hosts, then opens each one itself with `vhost`. To browse them yourself, add
+  them to your `/etc/hosts`.
 - **TLS certificate names** - not a tool of its own. nmap's default scripts
   already read the certificate on every TLS port (RDP included), and the
   subject and SAN names in it become hostnames for vhost fuzzing, labelled in

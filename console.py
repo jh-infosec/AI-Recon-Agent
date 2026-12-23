@@ -353,8 +353,10 @@ def highlights(tool_name: str, parsed: dict) -> list:
         if parsed.get("title"):
             out.append(f"title: {parsed['title']}")
         for k, v in (parsed.get("headers") or {}).items():
-            if k.lower() in ("server", "x-powered-by", "www-authenticate", "location"):
+            if k.lower() not in ("content-type", "set-cookie"):
                 out.append(f"{k}: {v[:80]}")
+        if parsed.get("wants_vhost"):
+            out.append(f"!This address only redirects to {parsed['wants_vhost']}.")
         for f in parsed.get("forms", []):
             fields = ", ".join(x["name"] for x in f.get("fields", []))
             enc = f" ({f['enctype']})" if f.get("enctype") else ""
@@ -362,6 +364,8 @@ def highlights(tool_name: str, parsed: dict) -> list:
                 f"form: {f.get('method', 'get').upper()} {f.get('action') or '(self)'}"
                 f"{enc}" + (f" [{fields}]" if fields else "")
             )
+        if parsed.get("endpoints"):
+            out.append("paths in the code: " + ", ".join(parsed["endpoints"][:6]))
         for c_ in parsed.get("comments", [])[:5]:
             out.append(f"comment: {c_[:100]}")
         if parsed.get("generator"):
@@ -435,6 +439,14 @@ def highlights(tool_name: str, parsed: dict) -> list:
             out.append(f"({more} more in the report)")
         if parsed.get("exploit_count") == 0:
             out.append("no matching titles")
+
+    elif tool_name == "run_snmp_check":
+        if parsed.get("answered"):
+            out.append("SNMP answers the default community string 'public'")
+            out += [f"{k}: {parsed[k][:120]}" for k in
+                    ("description", "name", "contact", "location") if parsed.get(k)]
+        else:
+            out.append("!No answer from SNMP; closed, filtered or not using 'public'.")
 
     elif tool_name == "run_redis_check":
         said = {"open": "Redis answers WITHOUT a password",

@@ -74,7 +74,8 @@ _BANNER_STRIP = re.compile(r"[^A-Za-z0-9 ._/()+:;,-]")
 # service banner.
 _CHECK_NAME = re.compile(
     r"^(Port scan performed|Every TCP port checked|rsync modules listed on \d{1,5}"
-    r"|Redis on \d{1,5} checked for a password"
+    r"|Redis on \d{1,5} checked for a password|SNMP asked for its description"
+    r"|Site [a-z0-9.\-]{1,253} on \d{1,5} content-enumerated"
     r"|Open ports found"
     r"|DNS service enumerated"
     r"|Web service on \d{1,5} (fingerprinted|content-enumerated)"
@@ -372,7 +373,7 @@ def _outcome_map(raw) -> dict:
 # v1.5.0 footprinting outcomes, keyed "ftp:21", "rpc", "nfs", "share:<name>".
 # A share name came from the target, so the key is re-validated on read.
 _SERVICE_OUTCOMES = {"ok", "refused", "blocked"}
-_SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+_SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 
 
 def _service_outcome_map(raw) -> dict:
@@ -410,6 +411,8 @@ def _actions(tool_calls, surface=None) -> dict:
             continue
         tool = _text(call.get("tool"), 40)
         params = call.get("input") if isinstance(call.get("input"), dict) else {}
+        if params.get("vhost"):
+            continue             # one named site; its outcome is under "site:"
         try:
             port = int(params.get("port", 80))
         except (TypeError, ValueError):

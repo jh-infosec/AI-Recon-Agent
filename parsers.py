@@ -950,6 +950,53 @@ def rebase_fuzz_results(parsed: dict, base: str) -> dict:
     return parsed
 
 
+_HOST_IN_TEXT = re.compile(r"(?<![\w.@-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,6}[a-z]{2,24})(?![\w-])",
+                           re.IGNORECASE)
+_ENDPOINT = re.compile(r"""["'`](/[A-Za-z0-9_][A-Za-z0-9_./{}:-]{1,120})(?:\?[^"'`\s]{0,80})?["'`]""")
+LAB_SUFFIXES = (".htb", ".thm", ".local", ".lab", ".internal", ".lan", ".corp", ".vl")
+
+
+def hostnames_in(text: str, limit: int = 20) -> list:
+    """
+    Hostnames written in a page or its headers, lab-style endings only. A real
+    page also names a dozen CDNs, and none of those is a site on this box.
+    """
+    found = []
+    for m in _HOST_IN_TEXT.finditer(text or ""):
+        name = m.group(1).lower()
+        if name.endswith(LAB_SUFFIXES) and is_vhost_candidate(name) and name not in found:
+            found.append(name)
+            if len(found) >= limit:
+                break
+    return found
+
+
+def endpoints_in(text: str, limit: int = 40) -> list:
+    """Paths quoted in a script or page: the API calls a site makes."""
+    return list(dict.fromkeys(m.group(1) for m in _ENDPOINT.finditer(text or "")))[:limit]
+
+
+def parse_snmp_system(text: str, oids: dict) -> dict:
+    out = {"answered": False, "community": "public"}
+    current = None
+    for line in (text or "").splitlines():
+        oid, _, value = line.strip().lstrip(".").partition(" ")
+        if oid in oids:
+            current = oids[oid]
+            if value.lower().startswith("no such"):
+                current = None
+                out["answered"] = True
+                continue
+            out[current], out["answered"] = value.strip().strip('"')[:300], True
+        elif current:            # a description may run over several lines
+            out[current] = f"{out[current]} {line.strip()}"[:300]
+    if not out["answered"]:
+        out["result"] = ("No answer to the community string 'public' on UDP 161. That is "
+                         "closed, filtered or a different community string; UDP cannot tell "
+                         "these apart, so do not report SNMP as not running.")
+    return out
+
+
 def is_vhost_candidate(name: str) -> bool:
     """
     True if `name` could be a virtual host: a DNS name that is not an IP
@@ -1319,6 +1366,7 @@ def parse_html(html: str) -> dict:
         "links": [],
         "scripts": [],
         "generator": None,
+        "endpoints": [],
     }
     if not html:
         return out
@@ -1360,6 +1408,9 @@ def parse_html(html: str) -> dict:
             out["links"].append(h[:200])
 
     out["scripts"] = list(dict.fromkeys(s.strip()[:200] for s in _RE_SCRIPT_SRC.findall(html)))
+
+    out["endpoints"] = [x for x in endpoints_in(html)
+                        if x not in seen and x not in out["scripts"]]
 
     # Cap everything; a page can be enormous and the report keeps the raw body.
     out["comments"] = out["comments"][:30]

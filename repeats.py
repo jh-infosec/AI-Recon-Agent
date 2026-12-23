@@ -37,6 +37,7 @@ DEDUPED_TOOLS = {
     "run_gobuster",
     "run_ffuf",
     "run_dns_enum",
+    "run_snmp_check",
     "list_sources",
     "auth_summary",
     "web_log_summary",

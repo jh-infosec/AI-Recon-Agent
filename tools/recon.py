@@ -37,6 +37,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -52,6 +53,7 @@ from safety import (
     validate_ports,
     validate_search_term,
     validate_url_path,
+    validate_vhost,
     validate_web_port,
 )
 
@@ -368,10 +370,11 @@ def _merge_ports(into: dict, extra: dict, only: set = None) -> None:
         into["cert_names"] = {**extra["cert_names"], **into.get("cert_names", {})}
 
 
-def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:
+def run_whatweb(target: str, port: int = 80, https: bool = False, vhost: str = "") -> dict:
     """Web fingerprinting - server, framework, CMS, JS libs."""
     assert_authorized(target)
     port = validate_web_port(port)
+    vhost = validate_vhost(vhost)
     binary = _require_binary("whatweb", "whatweb")
 
     scheme = "https" if https else "http"
@@ -382,7 +385,7 @@ def run_whatweb(target: str, port: int = 80, https: bool = False) -> dict:
         # WhatWeb follows any redirect by default, so a target could send it
         # to a host that is not on the allowlist. Same host only (v1.6.5).
         cmd = [binary, "-a", "3", "--follow-redirect=same-site",
-               f"--log-json={logfile}", url]
+               f"--log-json={logfile}", *(["--header", f"Host:{vhost}"] if vhost else []), url]
         result = _run(cmd, timeout=120)
         result["parsed"] = parsers.parse_whatweb_json(_read_json_file(logfile))
     return result
@@ -394,6 +397,7 @@ def run_gobuster(
     https: bool = False,
     wordlist: str = DEFAULT_WORDLIST,
     path: str = "/",
+    vhost: str = "",
 ) -> dict:
     """
     Directory/file enumeration against a web service.
@@ -413,6 +417,7 @@ def run_gobuster(
     assert_authorized(target)
     port = validate_web_port(port)
     base = validate_url_path(path).rstrip("/")
+    vhost = validate_vhost(vhost)
 
     try:
         wl = resolve_wordlist(wordlist)
@@ -430,6 +435,8 @@ def run_gobuster(
     # and -q meant there was nothing to diagnose it with. The parser only
     # matches lines beginning with a path, so the banner is ignored.
     cmd = [binary, "dir", "-u", url, "-w", str(wl), "-t", GOBUSTER_THREADS]
+    if vhost:
+        cmd += ["-H", f"Host: {vhost}"]
     if https:
         # Lab boxes use self-signed certificates and gobuster refuses them, so
         # until v1.6.7 it found nothing on any HTTPS site. See fetch_page for
@@ -462,6 +469,7 @@ def run_ffuf(
     extensions: str = "",
     domain: str = "",
     path: str = "/",
+    vhost: str = "",
 ) -> dict:
     """
     ffuf fuzzer - faster than gobuster and, importantly, does two jobs:
@@ -537,6 +545,7 @@ def run_ffuf(
 
     # --- dir mode (default) ---
     extensions = validate_extensions(extensions)
+    vhost = validate_vhost(vhost)
     base = validate_url_path(path).rstrip("/")
 
     try:
@@ -560,6 +569,10 @@ def run_ffuf(
         ]
         if extensions:
             cmd += ["-e", extensions]
+        if vhost:
+            cmd += ["-H", f"Host: {vhost}"]
+            if https:
+                cmd += ["-sni", vhost]
         # -maxtime lets ffuf stop cleanly and flush what it has, rather than
         # being killed by the wrapper's timeout mid-write. Set below the
         # wrapper timeout so the clean exit happens first.
@@ -694,6 +707,11 @@ def searchsploit_lookup(query: str) -> dict:
 # page fetch
 # --------------------------------------------------------------------------- #
 MAX_PAGE_BYTES = 400_000
+BORING_HEADERS = {
+    "date", "content-length", "connection", "keep-alive", "etag", "last-modified",
+    "accept-ranges", "vary", "cache-control", "pragma", "expires", "transfer-encoding",
+    "content-encoding", "content-language", "age", "strict-transport-security",
+    "x-content-type-options", "x-frame-options", "x-xss-protection", "referrer-policy"}
 
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
@@ -707,8 +725,9 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
     different one, so it has to be re-checked rather than followed.
     """
 
-    def __init__(self, allowed_host: str):
+    def __init__(self, allowed_host: str, vhost: str = ""):
         self.allowed_host = allowed_host
+        self.vhost = vhost
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # urllib would follow ftp:// too, and this is a tool that reads web pages.
@@ -716,7 +735,18 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
         if scheme not in ("http", "https"):
             raise urllib.error.HTTPError(
                 newurl, code, f"refused redirect to a {scheme}:// address", headers, fp)
-        host = urllib.parse.urlparse(newurl).hostname
+        parts = urllib.parse.urlparse(newurl)
+        host = parts.hostname
+        if host and self.vhost and _same_host(host, self.vhost):
+            # The same site by name. Its name is swapped for the authorized
+            # address, so nothing is looked up and nowhere else is contacted.
+            try:
+                port = f":{parts.port}" if parts.port else ""
+            except ValueError:
+                port = ""
+            newurl = urllib.parse.urlunparse(
+                parts._replace(netloc=url_host(self.allowed_host) + port))
+            host = self.allowed_host
         if host and not _same_host(host, self.allowed_host):
             raise urllib.error.HTTPError(
                 newurl, code,
@@ -734,7 +764,35 @@ def _same_host(a: str, b: str) -> bool:
         return a.strip().lower().rstrip(".") == b.strip().lower().rstrip(".")
 
 
-def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/") -> dict:
+class _LabTLS(ssl.SSLContext):
+    """
+    TLS as a lab box needs it: no certificate check (see fetch_page), versions
+    back to 1.0 for old machines, and the wanted site's name in the handshake,
+    since the connection itself is made to an IP address.
+    """
+    site = ""
+
+    def wrap_socket(self, *args, server_hostname=None, **kwargs):
+        return super().wrap_socket(*args, server_hostname=self.site or server_hostname, **kwargs)
+
+
+def _lab_tls(site: str) -> _LabTLS:
+    ctx = _LabTLS(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.site = site
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except (ssl.SSLError, ValueError):
+        pass                     # this build of OpenSSL will not go that low
+    return ctx
+
+
+def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/",
+               vhost: str = "") -> dict:
     """
     Fetch one page and report what is in it: status, useful headers, page
     title, HTML comments, form actions and field names, links and scripts.
@@ -757,6 +815,7 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     """
     assert_authorized(target)
     port = validate_web_port(port)
+    vhost = validate_vhost(vhost)
     path = validate_url_path(path)
 
     scheme = "https" if https else "http"
@@ -770,15 +829,16 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     # credentials, so refusing to look costs information and protects nothing.
     # The identity that matters here is the ALLOWLIST, which is enforced
     # separately and is not weakened by this.
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx = _lab_tls(vhost)
 
     opener = urllib.request.build_opener(
-        _SameHostRedirect(target), urllib.request.HTTPSHandler(context=ctx),
+        _SameHostRedirect(target, vhost), urllib.request.HTTPSHandler(context=ctx),
         urllib.request.ProxyHandler({}),   # straight to the target, see _tool_env
     )
     opener.addheaders = [("User-Agent", "ai-recon-agent (study tool)")]
+    # The connection goes to `target`; the header says which of its sites.
+    request = urllib.request.Request(url, headers={"Host": vhost} if vhost else {})
+    shown = f"GET {url}" + (f" (Host: {vhost})" if vhost else "")
 
     got: dict = {}
     parts: list = []
@@ -796,7 +856,7 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
 
     def _get():
         try:
-            with opener.open(url, timeout=30) as resp:
+            with opener.open(request, timeout=30) as resp:
                 got.update(status=resp.status, headers=dict(resp.headers), url=resp.geturl())
                 _read(resp)
         except urllib.error.HTTPError as e:
@@ -821,7 +881,7 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
         status, headers, final_url = got["status"], got["headers"], got["url"]
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as e:
         return {
-            "command": f"GET {url}",
+            "command": shown,
             "returncode": None,
             "stdout": "",
             "stderr": f"Could not fetch {url}: {e}",
@@ -832,19 +892,35 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     # A short body preview, so a non-HTML response (a config file, robots.txt,
     # a .git object) still shows the operator what came back.
     preview = body.strip()
-    parsed["preview"] = preview[:600] + ("..." if len(preview) > 600 else "")
+    # A page that is not HTML has nothing above to describe it, so its text IS
+    # the result: a long robots.txt or a config backup used to stop at 600.
+    room = 600 if any(parsed.get(k) for k in ("title", "forms", "links")) else 4000
+    parsed["preview"] = preview[:room] + ("..." if len(preview) > room else "")
+    if vhost:
+        parsed["vhost"] = vhost
     parsed["status"] = status
     parsed["url"] = final_url
     parsed["truncated"] = truncated
-    # Only headers worth reasoning about; the rest is noise in every prompt.
-    interesting = ("server", "x-powered-by", "location", "content-type",
-                   "set-cookie", "www-authenticate")
+    # Everything except the headers every server sends. This was a short list of
+    # known names until v1.7.0, and a list of known names cannot contain the
+    # odd one (X-Backend-Server, X-Debug-Token) that gives a box away.
     parsed["headers"] = {
-        k: v[:200] for k, v in headers.items() if k.lower() in interesting
-    }
+        k[:60]: v[:200] for k, v in list(headers.items())[:60]
+        if k.lower() not in BORING_HEADERS}
+    wanted = urllib.parse.urlparse(
+        next((v for k, v in headers.items() if k.lower() == "location"), "")).hostname or ""
+    if status in range(300, 400) and parsers.is_vhost_candidate(wanted) \
+            and wanted != vhost and not _same_host(wanted, target):
+        parsed["wants_vhost"] = wanted
+        parsed["result"] = (
+            f"This address only redirects to the site named {wanted}. Call the web tools "
+            f"again with vhost='{wanted}': the connection still goes to {target}, and the "
+            f"site is served.")
+    parsed["hostnames_seen"] = parsers.hostnames_in(
+        body[:MAX_PAGE_BYTES] + " " + " ".join(map(str, headers.values())))
 
     return {
-        "command": f"GET {url}",
+        "command": shown,
         "returncode": status,
         "stdout": body[:MAX_OUTPUT_CHARS],
         "stderr": "",
@@ -1154,6 +1230,36 @@ def run_redis_check(target: str, port: int = 6379) -> dict:
         "timed_out": "timed out" in error.lower(),
         "parsed": parsers.parse_redis_ping(reply),
     }
+
+
+SNMP_OIDS = {"1.3.6.1.2.1.1.1.0": "description", "1.3.6.1.2.1.1.4.0": "contact",
+             "1.3.6.1.2.1.1.5.0": "name", "1.3.6.1.2.1.1.6.0": "location"}
+
+
+def run_snmp_check(target: str) -> dict:
+    """
+    Ask SNMP (UDP 161) for the four lines it describes itself with.
+
+    The community string is "public", the documented default, and it is not a
+    parameter: like the FTP tool's anonymous login this asks whether the door
+    is open and cannot be turned into guessing. Only the system group is read.
+    What else an open SNMP gives away (processes, users, software) is for the
+    student to go and look at.
+
+    UDP gives no refusal, so silence means closed, filtered or another
+    community string, and the result says that instead of "not running".
+    """
+    assert_authorized(target)
+    binary = _require_binary("snmpget", "snmp")
+    r = {}
+    for version in ("2c", "1"):
+        r = _run([binary, f"-v{version}", "-c", "public", "-t", "2", "-r", "1", "-Oqn",
+                  f"udp:{target}" if ":" not in target else f"udp6:[{target}]",
+                  *SNMP_OIDS], timeout=20)
+        r["parsed"] = parsers.parse_snmp_system(r.get("stdout", ""), SNMP_OIDS)
+        if r["parsed"]["answered"]:
+            break
+    return r
 
 
 def run_smb_share_list(target: str, share: str) -> dict:

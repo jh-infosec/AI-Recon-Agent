@@ -70,7 +70,11 @@ EXIT_INCOMPLETE = 3
 # don't mind the cost. Verify current model IDs at
 # https://docs.claude.com/en/docs/about-claude/models/overview
 MODEL = "claude-sonnet-5-5"
-MAX_TURNS = 16
+# 24 since v1.7.0: a box can hold several named sites, and each is worth a few
+# calls. The model is told when WRAP_UP_AT turns are left, because a session
+# that runs out before finish_session has no summary.
+MAX_TURNS = 24
+WRAP_UP_AT = 4
 
 # 2048 proved too tight in practice: a detailed analysis turn hit the ceiling
 # mid-sentence, which ended the loop before the model ever called the finish
@@ -116,6 +120,11 @@ Ground rules:
   generate_wordlist builds a list for THAT target (its stack, its found \
   files, its hostnames); run it through ffuf or gobuster as a second pass. \
   If port 53 is open, try run_dns_enum (a zone transfer is a big finding).
+- A box often hosts several sites on one address and picks by hostname. When \
+  a page redirects to a hostname, or you find one (vhost fuzz, certificate, \
+  header, page text), open THAT site: pass vhost to whatweb, fetch_page and \
+  gobuster or ffuf. The bare address usually shows only the default page.
+- nmap covers TCP only. Call run_snmp_check once for UDP 161.
 - Every open service gets a first look, not just the web: FTP gets \
   run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \
   run_rpcinfo unless nmap already printed its rpcinfo table, NFS gets \
@@ -151,6 +160,10 @@ Ground rules:
   - pointers to go read and practice, NOT the answer/flag itself.
 """
 
+VHOST_HELP = ("Open this named site on the target (e.g. 'dev.box.htb'). The connection still "
+              "goes to the target; only the Host header changes. Use it for every hostname "
+              "you find, and whenever a page redirects to a hostname.")
+
 TOOLS = [
     {
         "name": "run_nmap",
@@ -184,6 +197,7 @@ TOOLS = [
             "properties": {
                 "port": {"type": "integer", "default": 80},
                 "https": {"type": "boolean", "default": False},
+                "vhost": {"type": "string", "description": VHOST_HELP},
             },
         },
     },
@@ -195,6 +209,7 @@ TOOLS = [
             "properties": {
                 "port": {"type": "integer", "default": 80},
                 "https": {"type": "boolean", "default": False},
+                "vhost": {"type": "string", "description": VHOST_HELP},
                 "wordlist": {
                     "type": "string",
                     "description": "Optional absolute path to a wordlist. Omit to use the default common.txt.",
@@ -249,6 +264,7 @@ TOOLS = [
                     "type": "string",
                     "description": "vhost mode only: base domain to fuzz, e.g. 'example.htb'.",
                 },
+                "vhost": {"type": "string", "description": "dir mode only: " + VHOST_HELP},
                 "path": {
                     "type": "string",
                     "description": (
@@ -367,6 +383,15 @@ TOOLS = [
         },
     },
     {
+        "name": "run_snmp_check",
+        "description": (
+            "Ask SNMP on UDP 161 for its public description, using only the default "
+            "community string 'public'. nmap here scans TCP only, so this is the one look "
+            "at UDP. Takes a few seconds; run it once on every target."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "run_nfs_enum",
         "description": (
             "Lists NFS exports and which clients may mount them (showmount -e). "
@@ -409,6 +434,7 @@ TOOLS = [
             "properties": {
                 "port": {"type": "integer", "default": 80},
                 "https": {"type": "boolean", "default": False},
+                "vhost": {"type": "string", "description": VHOST_HELP},
                 "path": {
                     "type": "string",
                     "description": "Path to fetch, e.g. '/panel' or '/robots.txt'. Defaults to '/'.",
@@ -495,14 +521,16 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_nmap(target, ports=tool_input.get("ports", "all"))
     if name == "run_whatweb":
         return recon.run_whatweb(
-            target, port=tool_input.get("port", 80), https=tool_input.get("https", False)
-        )
+            target, port=tool_input.get("port", 80), https=tool_input.get("https", False),
+            vhost=tool_input.get("vhost") or "")
     if name == "run_gobuster":
         kwargs = {"port": tool_input.get("port", 80), "https": tool_input.get("https", False)}
         if tool_input.get("wordlist"):
             kwargs["wordlist"] = tool_input["wordlist"]
         if tool_input.get("path"):
             kwargs["path"] = tool_input["path"]
+        if tool_input.get("vhost"):
+            kwargs["vhost"] = tool_input["vhost"]
         return recon.run_gobuster(target, **kwargs)
     if name == "run_ffuf":
         return recon.run_ffuf(
@@ -514,6 +542,7 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
             extensions=tool_input.get("extensions", ""),
             domain=tool_input.get("domain", ""),
             path=tool_input.get("path", "/"),
+            vhost=tool_input.get("vhost") or "",
         )
     if name == "fetch_page":
         return recon.fetch_page(
@@ -521,6 +550,7 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
             port=tool_input.get("port", 80),
             https=tool_input.get("https", False),
             path=tool_input.get("path", "/"),
+            vhost=tool_input.get("vhost") or "",
         )
     if name == "run_dns_enum":
         return recon.run_dns_enum(target, domain=tool_input.get("domain", ""))
@@ -536,6 +566,8 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_rsync_list(target, port=tool_input.get("port", 873))
     if name == "run_redis_check":
         return recon.run_redis_check(target, port=tool_input.get("port", 6379))
+    if name == "run_snmp_check":
+        return recon.run_snmp_check(target)
     if name == "run_nfs_enum":
         return recon.run_nfs_enum(target)
     if name == "run_smb_share_list":
@@ -898,6 +930,10 @@ def main():
             break
 
         if tool_results:
+            if MAX_TURNS - _turn - 1 == WRAP_UP_AT:
+                tool_results.append({"type": "text", "text": (
+                    f"{WRAP_UP_AT} turns are left in this session. Do only what matters "
+                    f"most now, then call finish_session with the complete payload.")})
             messages.append({"role": "user", "content": tool_results})
         elif response.stop_reason == "max_tokens":
             # The turn was cut off mid-thought. Ask it to carry on rather than

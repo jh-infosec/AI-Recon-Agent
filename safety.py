@@ -154,6 +154,26 @@ def validate_host_format(host: str) -> str:
     raise NotAuthorizedError(f"'{host}' doesn't look like a valid host/IP - refusing to use it")
 
 
+def validate_vhost(name: str) -> str:
+    """
+    A hostname to send in the Host header, or "" for none.
+
+    This names a site ON the authorized address and never a place to connect
+    to: every tool that takes it still opens its connection to the allowlisted
+    host. An address is refused, because the only reason to pass one would be
+    a misunderstanding about that.
+    """
+    name = str(name or "").strip().rstrip(".").lower()
+    if not name:
+        return ""
+    validate_host_format(name)
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return name
+    raise NotAuthorizedError(f"vhost '{name}' is an address; pass a hostname such as dev.box.htb")
+
+
 def resolve_wordlist(path: str) -> Path:
     """
     Resolve a wordlist path and confirm it sits under an allowed root.

@@ -634,6 +634,14 @@ Logs are opened in one place, `_open_log` (v1.6.7). It unpacks gzip, bzip2 and
 xz up to a limit, reads UTF-16, and refuses binary formats by name. A log that
 could not be read must never come out as zero events.
 
+Named sites (v1.7.0). The web tools take a `vhost`, which is a header and never
+an address: the URL is always built from the allowlisted target, and
+`validate_vhost` refuses anything but a plain hostname. When a named site
+redirects to itself by name, `fetch_page` swaps the name for the target's
+address, so nothing is looked up. A directory scan of a named site is recorded
+under `site:<host>:<port>` and does not count for the port's default site,
+unless that default only redirects there.
+
 Results are cleaned once, in the agent loop (v1.6.4). `parsers.visible` turns
 control characters into text before a result reaches the screen, the report or
 the model. They're shown and not deleted, because an escape code planted in a

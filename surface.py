@@ -157,9 +157,11 @@ _AD_RANK = {name: len(AD_OUTCOMES) - i for i, name in enumerate(AD_OUTCOMES)}
 # is correct configuration and a result in itself, as with SMB and LDAP.
 SERVICE_OUTCOMES = ("ok", "refused", "blocked")
 _SERVICE_RANK = {"blocked": 0, "refused": 1, "ok": 2}
-SERVICE_KEY = re.compile(r"^(?:ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rquotad"}
 MAX_SHARE_CHECKS = 5
+MAX_SITE_CHECKS = 6
+MAX_SITES_FROM_FUZZ = 15
 
 
 _DNS_RANK = {"blocked": 0, "partial": 1, "ok": 2}
@@ -394,6 +396,12 @@ class AttackSurface:
     paths: dict = field(default_factory=dict)
     fingerprinted: set = field(default_factory=set)   # ports whatweb ran on
     enumerated: set = field(default_factory=set)      # ports gobuster/ffuf-dir ran on
+    # Named sites on this box that serve something of their own, as
+    # (hostname, port) -> https. Found by a vhost fuzz or a redirect.
+    sites: dict = field(default_factory=dict)
+    site_paths: dict = field(default_factory=dict)       # "host:port" -> {path: status}
+    main_site: dict = field(default_factory=dict)        # port -> the name it redirects to
+    bare_failed: set = field(default_factory=set)        # ports with no page by address alone
     vhost_unfinished: set = field(default_factory=set)   # ran, but not to the end
     vhost_fuzzed: set = field(default_factory=set)    # domains ffuf-vhost ran on
     dns_enumerated: bool = False
@@ -501,8 +509,12 @@ class AttackSurface:
             if names:
                 self.fingerprints[port] = sorted(set(self.fingerprints.get(port, [])) | set(names))
 
+        elif tool_name in ("run_gobuster", "run_ffuf") and self._is_side_site(tool_input):
+            self._record_site(tool_input, parsed, result)
+
         elif tool_name == "run_gobuster":
             port = int(tool_input.get("port", 80))
+            self._record_site(tool_input, parsed, result)
             self.enumerated.add(port)
             self._record_enum_outcome(port, parsed, result)
             self._add_paths(port, parsed)
@@ -519,8 +531,10 @@ class AttackSurface:
                     self.vhost_fuzzed.add(domain)
                 elif domain:
                     self.vhost_unfinished.add(domain)
+                self._add_sites(domain, tool_input, parsed)
             else:
                 port = int(tool_input.get("port", 80))
+                self._record_site(tool_input, parsed, result)
                 self.enumerated.add(port)
                 self._record_enum_outcome(port, parsed, result)
                 self._add_paths(port, parsed)
@@ -620,11 +634,27 @@ class AttackSurface:
 
         elif tool_name == "fetch_page":
             status = parsed.get("status")
+            if status is None and not tool_input.get("vhost"):
+                self.bare_failed.add(int(tool_input.get("port", 80)))
             if isinstance(status, int) and status > 0:
                 port = int(tool_input.get("port", 80))
                 best = self.responded.get(port)
                 if best is None or _status_rank(status) > _status_rank(best):
                     self.responded[port] = status
+                if port in self.open_ports and port not in self.web_ports:
+                    # nmap could not name it, but it just served a page.
+                    self.web_ports[port] = bool(tool_input.get("https"))
+                    self.non_content_http.pop(port, None)
+                self._add_hostnames({"hostnames": parsed.get("hostnames_seen")})
+                wants = parsed.get("wants_vhost")
+                if wants:
+                    self._add_hostnames({"hostnames": [wants]})
+                    self.main_site[port] = wants
+                    self.sites.setdefault((wants, port), bool(tool_input.get("https")))
+
+        elif tool_name == "run_snmp_check":
+            if parsed.get("answered"):
+                self._record_service("snmp", "ok")
 
         elif tool_name == "searchsploit_lookup":
             q = (tool_input.get("query") or "").strip()
@@ -672,6 +702,41 @@ class AttackSurface:
             if isinstance(key, str) and SERVICE_KEY.match(key) and outcome in _SERVICE_RANK:
                 self.prior_service_outcome[key] = outcome
         self.prior_timestamp = str(previous.get("timestamp") or "")
+
+    def _is_side_site(self, tool_input: dict) -> bool:
+        """
+        A directory scan of a named site that is not simply where the port
+        redirects. It says nothing about the port's own default site.
+        """
+        vhost = str(tool_input.get("vhost") or "").strip().rstrip(".").lower()
+        return bool(vhost) and tool_input.get("mode") != "vhost" \
+            and vhost != self.main_site.get(int(tool_input.get("port", 80)))
+
+    def _record_site(self, tool_input: dict, parsed: dict, result: dict) -> None:
+        vhost = str(tool_input.get("vhost") or "").strip().rstrip(".").lower()
+        if not vhost or not is_vhost_candidate(vhost):
+            return
+        port = int(tool_input.get("port", 80))
+        outcome = _enum_outcome(parsed, result)
+        # An empty site is an answer; a scan that broke off is not.
+        self._record_service(f"site:{vhost}:{port}",
+                             "ok" if outcome in ("ok", "empty") else "blocked")
+        found = self.site_paths.setdefault(f"{vhost}:{port}", {})
+        for r in (parsed.get("results") or [])[:200]:
+            name = r.get("path") or r.get("input") if isinstance(r, dict) else None
+            if isinstance(name, str) and name and not parsed.get("parse_warning"):
+                found["/" + name.lstrip("/")] = r.get("status")
+
+    def _add_sites(self, domain: str, tool_input: dict, parsed: dict) -> None:
+        hits = [r for r in parsed.get("results") or [] if isinstance(r, dict)]
+        if len(hits) > MAX_SITES_FROM_FUZZ:
+            return               # a wildcard that calibration missed
+        for r in hits:
+            name = f"{r.get('input')}.{domain}".strip().lower()
+            if is_vhost_candidate(name):
+                self.hostnames.add(name)
+                self.sites.setdefault((name, int(tool_input.get("port", 80))),
+                                      bool(tool_input.get("https")))
 
     def _record_service(self, key: str, outcome: str) -> None:
         if SERVICE_KEY.match(key):
@@ -772,6 +837,8 @@ class AttackSurface:
             "nfs_open": self.nfs_open,
             "rpcbind_open": self.rpcbind_open,
             "smb_shares": list(self.smb_shares),
+            "sites": [f"{h}:{p}" for h, p in sorted(self.sites)],
+            "site_paths": {k: v for k, v in sorted(self.site_paths.items()) if v},
             "service_outcome": dict(sorted(self.service_outcome.items())),
         }
 
@@ -926,6 +993,12 @@ def coverage(surface: AttackSurface) -> list:
             surface.prior_timestamp,
             surface.responded.get(port),
         )
+        named = sorted(k.split(":")[1] for k, v in surface.service_outcome.items()
+                       if k.startswith("site:") and k.endswith(f":{port}") and v == "ok")
+        if named and port in surface.bare_failed and not (en and en.satisfied):
+            # The server hangs up on anyone who does not name a site.
+            en = Check(en_name, True, "nothing is served by address alone; enumerated "
+                       f"through {', '.join(named[:3])}")
         checks.append(en or Check(
             en_name, False,
             f"port {port} serves HTTP but no directory enumeration was run",
@@ -1121,6 +1194,18 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "NFS is advertised but its exports were never listed (run_nfs_enum)",
             "showmount listed the exports and who may mount them",
             "mountd answered and offered no exports, or refused to list them"))
+
+    for (host, port), https in sorted(surface.sites.items())[:MAX_SITE_CHECKS]:
+        checks.append(_service_check(
+            f"Site {host} on {port} content-enumerated", f"site:{host}:{port}", surface,
+            f"{host} is its own site on port {port} and nobody looked inside it (fetch_page "
+            f"and run_gobuster or run_ffuf with vhost='{host}'"
+            + (", https=true)" if https else ")"),
+            "directory enumeration ran against this site", ""))
+    if "snmp" in {*surface.service_outcome, *surface.prior_service_outcome}:
+        checks.append(_service_check(
+            "SNMP asked for its description", "snmp", surface, "",
+            "it answers the default community string 'public', so anyone can read it", ""))
 
     for share in surface.smb_shares[:MAX_SHARE_CHECKS]:
         checks.append(_service_check(

@@ -310,9 +310,16 @@ stay that way until a box gives them something to do.
   Similar addresses no longer mixed up, gobuster works on HTTPS lab boxes, and
   the hunt reads rotated, compressed and Windows-encoded logs.
 
+## v1.7.0 - named sites (shipped)
+
+- `vhost` on every web tool, a coverage check per site, and an SNMP check.
+  Measured on a benchmark box built around those gaps: 0 of 12 before, 12 after.
+
 ## Next
 
-- UDP: SNMP (161) at least. Nothing here looks at UDP yet.
+- More UDP: only SNMP is asked. A real UDP scan needs root for nmap.
+- gobuster can't name a site in the TLS handshake, so an HTTPS server that
+  insists on it needs ffuf.
 
 - ~~A run to confirm v1.1.0 and v1.2.0 live~~: done on 2026-10-27 (hunt 6 of 6
   findings delivered, purple one call with no corrections); it led to v1.2.1.
