@@ -634,6 +634,17 @@ Logs are opened in one place, `_open_log` (v1.6.7). It unpacks gzip, bzip2 and
 xz up to a limit, reads UTF-16, and refuses binary formats by name. A log that
 could not be read must never come out as zero events.
 
+Active Directory (v1.8.0). `ad.py` turns what the tools already collected into
+facts about the domain and never talks to a target. It works from anonymous
+answers only: the rootDSE, the null session, SRV records and nmap's scripts.
+
+`contained.py` exists because of one tool. smbclient follows a DFS referral to
+whatever machine the server names, and no option stops it, so the kernel does:
+the program runs in a network namespace with only a loopback device, and each
+connection is handed out and joined to the allowlisted address. It fails
+closed. Any future tool that can be told where to go next by a server belongs
+in it.
+
 Named sites (v1.7.0). The web tools take a `vhost`, which is a header and never
 an address: the URL is always built from the allowlisted target, and
 `validate_vhost` refuses anything but a plain hostname. When a named site

@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.8.0] - 2026-12-23 - Active Directory, tested on a real domain controller
+
+Built and tested against Samba running as a domain controller: DNS, Kerberos, LDAP, SMB, 46 accounts and a set of planted facts. v1.7.0 brought back 5 of 15 of them with default settings and 6 with the directory left open. This version brings back 14 and 15. The one it misses is the computer list, which the default server hides from strangers. It hasn't been run against real Windows since these changes.
+
+Security fix: **listing a share could take the agent off the allowlist.** A share can be a pointer to another machine (DFS), and smbclient follows it whatever its options say. Ordinary domain controllers do this, not only hostile ones. The listing now runs in a private network that contains the target and nothing else (`contained.py`). If the system can't make one, the tool isn't run. A share that points elsewhere is reported with the machine it names.
+
+Fixed: account descriptions were cut at about 78 characters, and any with an accent came out as base64. They're now whole, readable, and listed first, because that is where passwords get written.
+
+Fixed: a directory that accepts an anonymous search and then hides every account was reported as having answered it. It's now called restricted.
+
+Fixed: the user search stopped at 25 results, computers included, without saying so.
+
+Added: SMB signing, the clock difference that Kerberos would refuse, and the Windows version. nmap already reported all three and they were dropped.
+
+Added: password and lockout policy, the domain SID and account descriptions over the null session; the domain's functional level; the SRV records that name every domain controller; LDAP over TLS when plain LDAP is closed; SYSVOL and NETLOGON can be listed.
+
+Changed: Kerberos, RPC, password change and AD web service ports on a domain controller are explained in one check and no longer counted as uncovered. RDP counts as looked at when nmap read its certificate or names.
+
+Not added, on purpose: password guessing, username guessing against Kerberos, roasting. The agent says what it found and what to study.
+
+Tests: 23 new (1,368 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.7.0] - 2026-12-23 - named sites: open what the box hides behind a hostname
 
 Four rounds of testing asked whether the agent breaks. This one asked what a careful person would find that it can't. On a benchmark box with twelve things planted behind hostnames, odd headers, old TLS and SNMP, v1.6.7 could reach none of them. This version reaches all twelve. The box was built around these gaps, so read that as "the gaps are closed", not as a score for every machine.

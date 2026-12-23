@@ -29,6 +29,9 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from datetime import datetime, timezone
+
+import ad
 
 
 def parse_nmap_xml(xml_text: str) -> dict:
@@ -126,10 +129,32 @@ def parse_nmap_xml(xml_text: str) -> dict:
                     if name not in out["hostnames"]:
                         out["hostnames"].append(name)
 
+        # Results about the machine and not one port. SMB signing and the clock
+        # live here, and up to v1.7.0 all of it was dropped.
+        scripts = {s.get("id"): (s.get("output") or "").strip()[:2000]
+                   for s in host.findall("./hostscript/script") if s.get("id")}
+        if scripts:
+            entry["host_scripts"] = scripts
+        about = ad.read_nmap_host(entry, _epoch(root.get("start")),
+                                  _epoch(root.find("./runstats/finished")))
+        for name in about.pop("ntlm_names", []):
+            if name not in out["hostnames"]:
+                out["hostnames"].append(name)
+        out.update(about)
         out["hosts"].append(entry)
 
     out["open_ports"].sort()
     return out
+
+
+def _epoch(value):
+    """nmap's own start or finish time, or None."""
+    if value is not None and not isinstance(value, str):
+        value = value.get("time")
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 _CERT_SUBJECT_LINE = re.compile(r"^Subject:\s*(?P<rest>.*)$", re.MULTILINE)
@@ -215,7 +240,9 @@ def _nmap_view(parsed: dict, script_chars: int | None) -> dict:
     # fit the budget, and where a name came from is the useful part.
     if parsed.get("cert_names"):
         out["cert_names"] = {str(k): v for k, v in parsed["cert_names"].items()}
-    for key in ("scope", "scope_note", "filtered_ports"):
+    if ad.is_domain_controller(out["open_ports"]):
+        out["role"] = "this looks like an Active Directory domain controller"
+    for key in ("scope", "scope_note", "filtered_ports", "smb_signing", "clock", "windows"):
         if parsed.get(key):
             out[key] = parsed[key]
     for host in parsed.get("hosts", []):
@@ -339,6 +366,10 @@ def compact_for_model(tool_name: str, parsed: dict, budget: int = MODEL_PAYLOAD_
             "hostnames": parsed.get("hostnames", [])[:100],
             "records": parsed.get("records", [])[:100],
         }
+        if parsed.get("domain_services"):
+            view["domain_services"] = parsed["domain_services"]
+            view["domain_services_note"] = ("From SRV records: who runs the domain. A host here "
+                                            "that is not the target is not on the allowlist.")
         if parsed.get("axfr_refused"):
             # Said plainly, because the model previously had to infer the
             # outcome from a record list that mixed every query together.
@@ -378,14 +409,16 @@ def _smb_view(parsed: dict) -> dict:
     view = {
         "session_setup_accepted": bool(parsed.get("anonymous_login")),
         "shares": parsed.get("shares", [])[:100],
-        "users": parsed.get("users", [])[:100],
+        **ad.with_notes_first(parsed.get("users", [])),
         "groups": parsed.get("groups", [])[:100],
         "denied": parsed.get("denied", []),
         "unreachable": parsed.get("unreachable", []),
         "listing_restricted": bool(parsed.get("listing_restricted")),
         "server": parsed.get("server") or {},
     }
-    got_data = view["shares"] or view["users"] or view["groups"]
+    if parsed.get("password_policy"):
+        view["password_policy"] = parsed["password_policy"]
+    got_data = view["shares"] or view["user_count"] or view["groups"]
     if not got_data and (view["listing_restricted"] or view["denied"]):
         view["result"] = (
             "Anonymous enumeration was REFUSED. The server accepted a null "
@@ -412,9 +445,19 @@ def _ldap_view(parsed: dict) -> dict:
         "naming_contexts": parsed.get("naming_contexts", [])[:20],
         "searched": bool(parsed.get("searched")),
         "bind_required": parsed.get("bind_required", []),
-        "entries": parsed.get("entries", [])[:50],
+        "entries": [] if parsed.get("users") or parsed.get("computers")
+        else parsed.get("entries", [])[:50],
         "hostnames": parsed.get("hostnames", [])[:20],
     }
+    if parsed.get("functional_level"):
+        view["domain_functional_level"] = parsed["functional_level"]
+    if parsed.get("users"):
+        view.update(ad.with_notes_first(parsed["users"]))
+    if parsed.get("computers"):
+        view["computers"] = parsed["computers"][:60]
+    if parsed.get("limited"):
+        view["cut_short"] = ("the server or the request limit ended the search early, so there "
+                             "are more objects than these")
     # Target-supplied text about to be quoted inside an instruction, so it is
     # only quoted if it is shaped like a DN; anything else is dropped.
     try:
@@ -439,7 +482,13 @@ def _ldap_view(parsed: dict) -> dict:
             "The directory searches were REFUSED: the server requires a bind. "
             "Zero entries is the refusal, not an empty directory."
         )
-    elif view["entries"]:
+    elif parsed.get("nothing_visible"):
+        view["entries"] = view["entries"][:5]
+        view["result"] = (
+            "The search was accepted and showed NO users or computers. Active Directory "
+            "hides what a stranger may not read and still reports success, so this is a "
+            "restricted directory, not an empty one. Do not report it as open.")
+    elif view["entries"] or parsed.get("users") or parsed.get("computers"):
         view["result"] = (
             "The directory ANSWERED an anonymous search. Every entry listed "
             "here was readable without credentials."
@@ -1020,6 +1069,8 @@ def is_vhost_candidate(name: str) -> bool:
         return False
     if name.endswith((".in-addr.arpa", ".ip6.arpa")):
         return False
+    if any(label.startswith("_") for label in name.split(".")):
+        return False             # _ldap._tcp.corp.local is a service record
     return bool(_DNS_NAME.match(name))
 
 
@@ -1084,7 +1135,14 @@ def parse_dig(text: str) -> dict:
             "type": m.group("type"),
             "data": m.group("data").strip(),
         }
+        if rec in out["records"]:
+            continue             # six queries often repeat one SOA
         out["records"].append(rec)
+        if rec["type"] == "SRV" and len(rec["data"].split()) == 4:
+            _, _, port, host = rec["data"].split()
+            role = rec["name"].split(".")[0].lstrip("_")
+            out.setdefault("domain_services", {}).setdefault(role, []).append(
+                f"{host.rstrip('.').lower()}:{port}")
         candidates = [rec["name"]]
         idx = _HOSTNAME_IN_DATA.get(rec["type"])
         if idx is not None:
@@ -1474,7 +1532,10 @@ _RPC_DOMINFO = re.compile(r"^(?P<key>Domain|Server|Comment):[ \t]*(?P<value>[^\n
                           re.MULTILINE)
 # Shares every Samba or Windows host has. Listing their contents tells you
 # nothing about this target, so the coverage gate does not ask for it.
-SMB_DEFAULT_SHARES = {"ipc$", "print$", "admin$", "netlogon", "sysvol"}
+# NETLOGON and SYSVOL left this set in v1.8.0: a domain controller that lets a
+# stranger read its logon scripts and policies has a finding, not a default.
+SMB_DEFAULT_SHARES = {"ipc$", "print$", "admin$"}
+DC_SHARES = {"netlogon", "sysvol"}
 _SMB_SHARE_NAME = re.compile(r"^[A-Za-z0-9_.$ -]{1,80}$")
 _SMB_SHARE_HEADER = re.compile(r"^[ \t]*Sharename[ \t]+Type[ \t]+Comment", re.MULTILINE)
 # "user:[svc-admin] rid:[0x44f]"
@@ -1488,12 +1549,15 @@ _RPC_ENTRY = re.compile(r"^(?P<kind>user|group):\[(?P<name>[^\]]*)\]\s*rid:\[(?P
 _LDAP_SEARCH_LABELS = {"users", "computers", "objects"}
 _AD_PARTITIONS = {"domaindnszones", "forestdnszones"}
 _LDAP_BIND_REQUIRED = re.compile(
-    r"successful bind must be completed|LdapErr:.*DSID|Operations error", re.IGNORECASE)
+    r"successful bind must be completed|LdapErr:.*DSID|Operations error|"
+    r"Strong(?:er|\(er\))? auth|Insufficient access", re.IGNORECASE)
 # [ \t] and NOT \s: \s matches a newline, so "dn:" with an empty value
 # consumed the line break and claimed the NEXT line's text as its own value.
 # The rootDSE capture starts with a bare "dn:", so this swallowed the
 # dnsHostName on the line below it and reported no hostname at all.
-_LDAP_ATTR = re.compile(r"^(?P<attr>[A-Za-z][A-Za-z0-9;-]*):[ \t]?(?P<value>.*)$", re.MULTILINE)
+_LDAP_ATTR = re.compile(r"^(?P<attr>[A-Za-z][A-Za-z0-9;-]*):(?P<b64>:)?[ \t]?(?P<value>.*)$",
+                        re.MULTILINE)
+_LDAP_LIMIT = re.compile(r"(?:Size|Administrative) limit exceeded", re.IGNORECASE)
 
 
 # The capture script brackets each command with "### COMMAND:", "### ---" and
@@ -1568,7 +1632,7 @@ def parse_smb_enum(text: str) -> dict:
     if not text.strip():
         return {**out, "parse_error": "empty smb output"}
 
-    saw_share_table = False
+    saw_share_table, policy = False, []
     for label, raw in _section_bodies(text):
         body = _strip_wrapper(raw)
         label = label or "smb"
@@ -1611,11 +1675,21 @@ def parse_smb_enum(text: str) -> dict:
                 else:
                     out["shares"].append({"name": name, "type": "", "path": path,
                                           "comment": (m.group("remark") or "").strip()})
+        if label == "user notes":
+            ad.add_descriptions(out["users"], body)
+        if label == "password policy":
+            policy.append(body)
+        if label == "domain sid":
+            if m := re.search(r"Domain Sid: (S-1-5-21[-0-9]{5,60})", body):
+                out["server"]["domain_sid"] = m.group(1)
         if label == "domain info":
             for m in _RPC_DOMINFO.finditer(body):
                 value = m.group("value").strip()[:120]
                 if value:
                     out["server"][m.group("key").lower()] = value
+
+    if found := ad.password_policy("\n".join(policy)):
+        out["password_policy"] = found
 
     # The trap. A share table that printed its header and no rows, from a
     # server that accepted the login, is a refusal wearing a success. Every
@@ -1653,7 +1727,8 @@ def parse_ldap_enum(text: str) -> dict:
     """
     text = text or ""
     out = {"root_dse": {}, "naming_contexts": [], "dns_host_name": "",
-           "entries": [], "bind_required": [], "hostnames": [], "searched": False}
+           "entries": [], "bind_required": [], "hostnames": [], "searched": False,
+           "users": [], "computers": [], "limited": []}
     if not text.strip():
         return {**out, "parse_error": "empty ldap output"}
 
@@ -1666,6 +1741,8 @@ def parse_ldap_enum(text: str) -> dict:
         # search returned zero entries" about a search that never happened.
         if label.lower() in _LDAP_SEARCH_LABELS:
             out["searched"] = True
+        if _LDAP_LIMIT.search(body):
+            out["limited"].append(label)
         if _LDAP_BIND_REQUIRED.search(body):
             out["searched"] = True
             out["bind_required"].append(label)
@@ -1675,7 +1752,8 @@ def parse_ldap_enum(text: str) -> dict:
         for record in re.split(r"\n[ \t]*\n", body):
             attrs = {}
             for m in _LDAP_ATTR.finditer(record):
-                attr, value = m.group("attr"), m.group("value").strip()
+                attr = m.group("attr")
+                value = ad.ldif_value(bool(m.group("b64")), m.group("value").strip())
                 if value:
                     attrs.setdefault(attr, []).append(value)
             if label.lower() == "objects":
@@ -1688,6 +1766,17 @@ def parse_ldap_enum(text: str) -> dict:
                 for key, values in attrs.items():
                     out["root_dse"].setdefault(key, []).extend(values)
             else:
+                account = (attrs.get("sAMAccountName") or [""])[0]
+                if label.lower() == "users" and account:
+                    note = (attrs.get("description") or [""])[0]
+                    out["users"].append({"name": account[:80], "rid": "",
+                                         **({"description": note[:300]} if note else {})})
+                elif label.lower() == "computers" and (attrs.get("name") or account):
+                    out["computers"].append({
+                        k: v for k, v in (
+                            ("name", (attrs.get("name") or [account])[0][:80]),
+                            ("dns", (attrs.get("dNSHostName") or [""])[0][:200]),
+                            ("os", (attrs.get("operatingSystem") or [""])[0][:80])) if v})
                 out["entries"].append(attrs)
                 out["searched"] = True
 
@@ -1709,6 +1798,17 @@ def parse_ldap_enum(text: str) -> dict:
             name = ".".join(parts).lower()
             if is_vhost_candidate(name) and name not in out["hostnames"]:
                 out["hostnames"].append(name)
+    for c in out["computers"]:
+        if is_vhost_candidate(c.get("dns", "")) and c["dns"].lower() not in out["hostnames"]:
+            out["hostnames"].append(c["dns"].lower())
+    level = (out["root_dse"].get("domainFunctionality") or [""])[0]
+    if level:
+        out["functional_level"] = ad.FUNCTIONAL_LEVELS.get(level, f"level {level}")
+    # Active Directory lets a stranger search and then hides every object it
+    # may not see, so the reply is a success with nothing of interest in it.
+    out["nothing_visible"] = bool(
+        out["searched"] and not out["bind_required"] and not out["users"]
+        and not out["computers"] and (level or out["root_dse"].get("defaultNamingContext")))
     out["entry_count"] = len(out["entries"])
     return out
 

@@ -124,6 +124,13 @@ Ground rules:
   a page redirects to a hostname, or you find one (vhost fuzz, certificate, \
   header, page text), open THAT site: pass vhost to whatweb, fetch_page and \
   gobuster or ffuf. The bare address usually shows only the default page.
+- Ports 88, 389 and 445 together mean an Active Directory domain controller. \
+  Take the domain from the rootDSE (run_ldap_enum with no base_dn), then: \
+  run_ldap_enum again with that base_dn, run_smb_enum, and run_dns_enum with \
+  the domain, which also asks who the domain controllers are. Read every \
+  account description. Say whether SMB signing is required, whether accounts \
+  lock out and whether the clock is far off, because each decides what the \
+  student can try next by hand. You never try a login yourself.
 - nmap covers TCP only. Call run_snmp_check once for UDP 161.
 - Every open service gets a first look, not just the web: FTP gets \
   run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \

@@ -315,8 +315,14 @@ stay that way until a box gives them something to do.
 - `vhost` on every web tool, a coverage check per site, and an SNMP check.
   Measured on a benchmark box built around those gaps: 0 of 12 before, 12 after.
 
+## v1.8.0 - Active Directory (shipped)
+
+- Tested on a real (Samba) domain controller: signing, clock, policy, SRV
+  records, whole descriptions, and no more following shares to other machines.
+
 ## Next
 
+- A live run on a Windows domain controller, to confirm v1.8.0 there.
 - More UDP: only SNMP is asked. A real UDP scan needs root for nmap.
 - gobuster can't name a site in the TLS handshake, so an HTTPS server that
   insists on it needs ffuf.

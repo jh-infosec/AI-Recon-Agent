@@ -28,6 +28,7 @@ because the methodology is what is being learned.
 import re
 from dataclasses import dataclass, field
 
+import ad
 import parsers
 from parsers import is_vhost_candidate
 from safety import validate_ldap_base_dn
@@ -364,6 +365,7 @@ class AttackSurface:
     # v1.5.0 footprinting. THM Kenobi had FTP, rpcbind and NFS open, none was
     # looked at, and the gate said 4/4 because it had no rule for them.
     ftp_ports: set = field(default_factory=set)
+    rdp_ports: set = field(default_factory=set)       # nmap read its certificate or names
     ssh_ports: dict = field(default_factory=dict)     # port -> nmap read a version
     rpcbind_open: bool = False
     rpc_programs_by_nmap: int = 0                     # rows in nmap's rpcinfo script
@@ -480,6 +482,8 @@ class AttackSurface:
                         self.rsync_ports.add(port)
                     if svc == "redis" or (port == 6379 and not svc):
                         self.redis_ports.add(port)
+                    if svc == "ms-wbt-server" and p.get("scripts"):
+                        self.rdp_ports.add(port)
                     if svc == "ssh":
                         self.ssh_ports[port] = bool(p.get("product") or p.get("version"))
                     if svc == "rpcbind" or port == 111:
@@ -602,7 +606,9 @@ class AttackSurface:
                 self._record_service(f"share:{share}", _share_outcome(parsed, result))
 
         elif tool_name == "run_ldap_enum":
-            if parsed.get("entries"):
+            if parsed.get("nothing_visible"):
+                new = "restricted"
+            elif parsed.get("entries"):
                 new = "ok"
             elif parsed.get("bind_required"):
                 new = "restricted"
@@ -1167,6 +1173,16 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "it answered and wants a password or refuses remote clients, which is "
             "correct configuration and a result in itself"))
 
+    if quiet := _quiet_dc_ports(surface):
+        names = ", ".join(f"{p} {ad.QUIET_DC_PORTS[p]}" for p in quiet)
+        checks.append(Check(
+            "Domain controller ports accounted for", True,
+            f"{names}: these tell a stranger nothing. What the domain gives away without a "
+            f"login is asked for through LDAP, SMB and DNS, which have their own checks"))
+    for port in sorted(surface.rdp_ports):
+        checks.append(Check(f"RDP on {port} fingerprinted", True,
+                            "nmap read its certificate or host names; it offers nothing more "
+                            "without a login"))
     for port, has_version in sorted(surface.ssh_ports.items()):
         if has_version:
             checks.append(Check(
@@ -1207,7 +1223,8 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "SNMP asked for its description", "snmp", surface, "",
             "it answers the default community string 'public', so anyone can read it", ""))
 
-    for share in surface.smb_shares[:MAX_SHARE_CHECKS]:
+    for share in sorted(surface.smb_shares, key=lambda x: x.lower() in parsers.DC_SHARES)[
+            :MAX_SHARE_CHECKS]:
         checks.append(_service_check(
             f"SMB share {share} contents listed", f"share:{share}", surface,
             f"the null session listed a non-default share '{share}' but its "
@@ -1217,6 +1234,12 @@ def _footprint_checks(surface: "AttackSurface") -> list:
     return checks
 
 
+def _quiet_dc_ports(surface: "AttackSurface") -> list:
+    if not ad.is_domain_controller(surface.open_ports):
+        return []
+    return sorted(set(ad.QUIET_DC_PORTS) & set(surface.open_ports))
+
+
 def _claimed_ports(surface: "AttackSurface") -> set:
     """Open ports some check already speaks for."""
     claimed = set(surface.web_ports) | set(surface.non_content_http)
@@ -1224,7 +1247,8 @@ def _claimed_ports(surface: "AttackSurface") -> set:
     # SSH is claimed even without a version: a banner and host keys are all
     # a read-only look can get, and nmap already tried for both.
     claimed |= set(surface.ssh_ports) | set(surface.rsync_ports)
-    claimed |= set(surface.redis_ports)
+    claimed |= set(surface.redis_ports) | set(surface.rdp_ports)
+    claimed |= set(_quiet_dc_ports(surface))
     # Windows hands out dynamic RPC endpoints from 49152 up, and an all-ports
     # sweep finds a dozen of them. They are the service on 135, which is
     # reported in its own right, so they are not a dozen more gaps.

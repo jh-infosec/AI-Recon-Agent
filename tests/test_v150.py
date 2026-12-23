@@ -244,7 +244,7 @@ def test_smb_ls_denied():
 
 @pytest.mark.parametrize("name,ok", [
     ("anonymous", True), ("Users", True), ("IPC$", False), ("print$", False),
-    ("SYSVOL", False), ("a/b", False), ("..\\x", False), ("", False),
+    ("SYSVOL", True), ("a/b", False), ("..\\x", False), ("", False),
 ])
 def test_only_plain_non_default_shares_are_listable(name, ok):
     assert parsers.is_listable_share(name) is ok
@@ -354,7 +354,8 @@ def test_share_listing_sends_only_ls(allow, monkeypatch):
                 "stdout": "  log.txt   N   1  Wed Sep  4 07:49:09 2019\n", "stderr": ""}
     monkeypatch.setattr(recon, "_run", fake_run)
     r = recon.run_smb_share_list("10.9.9.9", "anonymous")
-    assert seen["cmd"][1:] == ["//10.9.9.9/anonymous", "-N", "-c", "ls"]
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--") + 2:] == ["//10.9.9.9/anonymous", "-N", "-c", "ls", "-I", "127.0.0.1"]
     assert r["parsed"]["share"] == "anonymous"
 
 

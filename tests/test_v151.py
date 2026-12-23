@@ -257,7 +257,7 @@ def test_url_host(host, want):
 def test_no_target_url_skips_the_helper():
     src = (Path(recon.__file__)).read_text()
     assert "://{target}" not in src
-    assert src.count("://{url_host(target)}") == 7  # v1.6.0 added rsync
+    assert src.count("://{url_host(target)}") == 8  # v1.6.0 added rsync
 
 
 def test_whatweb_gets_a_bracketed_url(monkeypatch):

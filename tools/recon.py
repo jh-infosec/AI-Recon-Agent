@@ -26,6 +26,7 @@ import ftplib
 import http.client
 import ipaddress
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -41,6 +42,7 @@ import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import ad
 import parsers  # noqa: E402
 from safety import (
     NotAuthorizedError,
@@ -103,7 +105,8 @@ def _tool_env() -> dict:
     of them needs it.
     """
     return {k: v for k, v in os.environ.items()
-            if not k.lower().endswith("_proxy") and k != "ANTHROPIC_API_KEY"}
+            if not k.lower().endswith("_proxy") and k != "ANTHROPIC_API_KEY"} | {
+                "LDAPTLS_REQCERT": "never"}      # lab certificates, see fetch_page
 
 
 def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> dict:
@@ -653,6 +656,11 @@ def run_dns_enum(target: str, domain: str = "") -> dict:
         _do("AXFR zone transfer", [f"@{target}", domain, "axfr"], timeout=45)
         for rtype in ("NS", "A", "MX", "TXT"):
             _do(f"{rtype} record", [f"@{target}", domain, rtype])
+        # SRV records say which machines run an Active Directory domain. Asked
+        # only of a server that is answering, so a dead one costs no more.
+        if any(q["answered"] for q in queries):
+            for name in ad.SRV_QUERIES:
+                _do(f"SRV {name}", [f"@{target}", f"{name}.{domain}", "SRV"])
     # Reverse lookup always makes sense.
     _do("PTR (reverse)", [f"@{target}", "-x", target])
 
@@ -945,7 +953,10 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
 # to run by hand. The agent maps the surface and names the technique.
 # --------------------------------------------------------------------------- #
 SMB_TIMEOUT = 60
-LDAP_SIZE_LIMIT = "25"
+# Large enough for a lab domain. At 25 the one account with a note in its
+# description was usually not among those returned.
+LDAP_SIZE_LIMIT = "1000"
+DIRECTORY_CHARS = 1_000_000
 
 
 def run_smb_enum(target: str) -> dict:
@@ -964,7 +975,7 @@ def run_smb_enum(target: str) -> dict:
 
     def _do(label, cmd, timeout=SMB_TIMEOUT):
         nonlocal rc_final
-        r = _run(cmd, timeout=timeout)
+        r = _run(cmd, timeout=timeout, max_stdout=DIRECTORY_CHARS)
         sections.append(r["command"])
         # Labelled so the parser can judge each command on its own output. The
         # zone-transfer defect came from reading several commands as one.
@@ -986,6 +997,11 @@ def run_smb_enum(target: str) -> dict:
             ("domain users", "enumdomusers"),
             ("domain groups", "enumdomgroups"),
             ("share enum", "netshareenumall"),
+            # The same null session, three more things it may read: account
+            # descriptions, the password and lockout policy, the domain's SID.
+            ("user notes", "querydispinfo"),
+            ("password policy", "querydominfo 1; querydominfo 12"),
+            ("domain sid", "lsaquery"),
         ):
             _do(label, [rpc, "-U", "", "-N", target, "-c", command])
     else:
@@ -1027,7 +1043,7 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
 
     def _do(label, cmd, timeout=SMB_TIMEOUT):
         nonlocal rc_final
-        r = _run(cmd, timeout=timeout)
+        r = _run(cmd, timeout=timeout, max_stdout=DIRECTORY_CHARS)
         sections.append(r["command"])
         body = (r.get("stdout") or "").strip()
         err = (r.get("stderr") or "").strip()
@@ -1036,17 +1052,27 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
             stderr_parts.append(f"[{label}] {err}")
         if r.get("returncode"):
             rc_final = r["returncode"]
+        return r
 
     url = f"ldap://{url_host(target)}"
+    # ldapsearch folds lines at 78 characters unless told not to, which cut
+    # every longer description in half.
+    binary_args = [binary, "-x", "-LLL", "-o", "ldif-wrap=no"]
     # -x is a SIMPLE bind with no credentials, which with no -D and no -w is an
     # anonymous bind. There is no option here to supply a DN or a password.
-    _do("rootDSE", [binary, "-x", "-LLL", "-H", url, "-s", "base", "-b", "",
-                    "namingContexts", "defaultNamingContext", "dnsHostName"])
+    def _root():
+        return _do("rootDSE", [*binary_args, "-H", url, "-s", "base", "-b", "",
+                               "namingContexts", "defaultNamingContext", "dnsHostName",
+                               "domainFunctionality"])
+    if "Can't contact" in (_root().get("stderr") or ""):
+        # Some hosts offer only LDAP over TLS.
+        url, rc_final = f"ldaps://{url_host(target)}", 0
+        _root()
     if base_dn:
-        _do("users", [binary, "-x", "-LLL", "-H", url, "-b", base_dn,
-                      "-z", LDAP_SIZE_LIMIT, "(objectClass=user)",
+        _do("users", [*binary_args, "-H", url, "-b", base_dn,
+                      "-z", LDAP_SIZE_LIMIT, "(&(objectClass=user)(!(objectClass=computer)))",
                       "sAMAccountName", "description"])
-        _do("computers", [binary, "-x", "-LLL", "-H", url, "-b", base_dn,
+        _do("computers", [*binary_args, "-H", url, "-b", base_dn,
                           "-z", LDAP_SIZE_LIMIT, "(objectClass=computer)",
                           "name", "dNSHostName", "operatingSystem"])
         # objectClass=user is Active Directory's. OpenLDAP has no such class,
@@ -1055,7 +1081,7 @@ def run_ldap_enum(target: str, base_dn: str = "") -> dict:
         # only, before believing that.
         so_far = parsers.parse_ldap_enum("\n\n".join(stdout_parts))
         if not so_far.get("entries") and not so_far.get("bind_required"):
-            _do("objects", [binary, "-x", "-LLL", "-H", url, "-b", base_dn,
+            _do("objects", [*binary_args, "-H", url, "-b", base_dn,
                             "-z", LDAP_SIZE_LIMIT, "(objectClass=*)", "1.1"])
     else:
         stdout_parts.append(
@@ -1262,6 +1288,10 @@ def run_snmp_check(target: str) -> dict:
     return r
 
 
+CONTAINED = Path(__file__).resolve().parent.parent / "contained.py"
+_DFS_ELSEWHERE = re.compile(r"Connection to (\S+) failed \(Error NT_STATUS_\w+\)")
+
+
 def run_smb_share_list(target: str, share: str) -> dict:
     """
     List the top level of one share over a null session. Names and sizes
@@ -1281,8 +1311,20 @@ def run_smb_share_list(target: str, share: str) -> dict:
             "parsed": None,
         }
     smb = _require_binary("smbclient", "smbclient")
-    r = _run([smb, f"//{target}/{share}", "-N", "-c", "ls"], timeout=SMB_TIMEOUT)
+    # A share can be a pointer to another machine (DFS), and smbclient follows
+    # it there. contained.py gives it a network with only the target in it.
+    cmd = [smb, f"//{target}/{share}", "-N", "-c", "ls"]
+    r = _run([sys.executable, str(CONTAINED), target, "445", "--", *cmd, "-I", "127.0.0.1"],
+             timeout=SMB_TIMEOUT)
+    r["command"] = shlex.join(cmd)
     text = f"{r.get('stdout') or ''}\n{r.get('stderr') or ''}"
     r["parsed"] = {**parsers.parse_smb_ls(text), "share": share,
                    "answered": r.get("returncode") == 0}
+    elsewhere = _DFS_ELSEWHERE.search(text)
+    if elsewhere and elsewhere.group(1) not in (target, "127.0.0.1"):
+        where = elsewhere.group(1)[:200]
+        r["parsed"].update(elsewhere=where, denied=True, unreachable=False, result=(
+            f"This share is a pointer to another machine, {where} (Windows calls this DFS). "
+            f"It was not followed, because that machine is not the target. If it is yours to "
+            f"test, add it to the allowlist and scan it as a target of its own."))
     return r

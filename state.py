@@ -84,6 +84,7 @@ _CHECK_NAME = re.compile(
     r"|Virtual hosts fuzzed for [A-Za-z0-9.\-]{1,253}"
     r"|SMB enumerated anonymously|LDAP enumerated anonymously"
     r"|FTP on \d{1,5} checked for anonymous access"
+    r"|Domain controller ports accounted for|RDP on \d{1,5} fingerprinted"
     r"|SSH on \d{1,5} fingerprinted|RPC services listed|NFS exports listed"
     r"|SMB share [A-Za-z0-9_.$ -]{1,80} contents listed"
     r"|Service on port \d{1,5} examined)$"

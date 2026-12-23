@@ -26,6 +26,7 @@ where this output ends up.
 import os
 import sys
 
+import ad
 import theme
 
 # The server-default 403 rule lives in parsers.py since v1.0.2, so the
@@ -259,6 +260,17 @@ def _path_rank(status) -> int:
     return 4
 
 
+def _users(out: list, users: list) -> None:
+    """Accounts with a description first: that is where a password gets written."""
+    noted = [u for u in ad.notes_first(users) if u.get("description")]
+    for u in noted[:5]:
+        out.append(f"user: {u['name']} - {u['description'][:140]}")
+    rest = [u["name"] for u in users if not u.get("description")]
+    if rest:
+        out.append(f"{len(rest)} other user(s): " + ", ".join(rest[:12])
+                   + (" ..." if len(rest) > 12 else ""))
+
+
 def highlights(tool_name: str, parsed: dict) -> list:
     """
     Pull the notable lines out of a parsed result.
@@ -283,6 +295,12 @@ def highlights(tool_name: str, parsed: dict) -> list:
             out.append(f"all 65,535 TCP ports checked, {len(parsed.get('open_ports', []))} open")
         if parsed.get("scope_note"):
             out.append(f"!{parsed['scope_note']}")
+        if parsed.get("smb_signing"):
+            out.append(f"SMB signing: {parsed['smb_signing']}")
+        if parsed.get("windows"):
+            out.append(f"Windows: {parsed['windows']}")
+        if (parsed.get("clock") or {}).get("offset_seconds"):
+            out.append(f"!Target {parsed['clock']['result']}.")
         for host in parsed.get("hosts", []):
             for p in host.get("ports", []):
                 if p.get("state") != "open":
@@ -393,6 +411,8 @@ def highlights(tool_name: str, parsed: dict) -> list:
         # nothing said so.
         for label in parsed.get("unreachable") or []:
             out.append(f"!query did not reach the server: {label}")
+        for role, hosts in (parsed.get("domain_services") or {}).items():
+            out.append(f"domain service {role}: {', '.join(hosts[:4])}")
         for name in parsed.get("hostnames", [])[:10]:
             out.append(f"hostname: {name}")
 
@@ -403,8 +423,13 @@ def highlights(tool_name: str, parsed: dict) -> list:
         for sh in parsed.get("shares", [])[:10]:
             where = f" {sh.get('path')}" if sh.get("path") else ""
             out.append(f"share: {sh.get('name')} ({sh.get('type') or '?'}){where}")
-        for u in parsed.get("users", [])[:10]:
-            out.append(f"user: {u.get('name')}")
+        policy = parsed.get("password_policy") or {}
+        if policy:
+            lock = policy.get("lockout_after")
+            out.append(f"password policy: minimum {policy.get('min_length', '?')} characters"
+                       + (", never locks out" if lock == 0 else
+                          f", locks after {lock} bad attempts" if lock else ""))
+        _users(out, parsed.get("users") or [])
         if not got and (parsed.get("listing_restricted") or parsed.get("denied")):
             # Plain, because "Anonymous login successful" in the raw output
             # reads as the opposite.
@@ -468,6 +493,10 @@ def highlights(tool_name: str, parsed: dict) -> list:
         if parsed.get("unreachable"):
             out.append("!mountd did not answer")
 
+    elif tool_name == "run_smb_share_list" and parsed.get("elsewhere"):
+        out.append(f"!share {parsed.get('share')} is a pointer to {parsed['elsewhere']}, "
+                   f"which was not followed.")
+
     elif tool_name == "run_smb_share_list":
         for e in parsed.get("entries", [])[:10]:
             kind = "dir " if e.get("dir") else ""
@@ -486,7 +515,18 @@ def highlights(tool_name: str, parsed: dict) -> list:
             out.append(f"defaultNamingContext: {dn[0]}")
         elif parsed.get("naming_contexts"):
             out.append(f"naming context: {parsed['naming_contexts'][0]}")
-        if parsed.get("entries"):
+        if parsed.get("functional_level"):
+            out.append(f"domain level: {parsed['functional_level']}")
+        if parsed.get("nothing_visible"):
+            out.append("anonymous search accepted but shows no users or computers")
+        elif parsed.get("users") or parsed.get("computers"):
+            out.append(f"anonymous search returned {len(parsed.get('users') or [])} users and "
+                       f"{len(parsed.get('computers') or [])} computers"
+                       + (" (cut short, there are more)" if parsed.get("limited") else ""))
+            _users(out, parsed.get("users") or [])
+            for c_ in (parsed.get("computers") or [])[:4]:
+                out.append(f"computer: {c_['name']}" + (f" ({c_['os']})" if c_.get("os") else ""))
+        elif parsed.get("entries"):
             out.append(f"anonymous search returned {len(parsed['entries'])} entries")
         elif parsed.get("bind_required"):
             out.append("anonymous search refused (bind required)")

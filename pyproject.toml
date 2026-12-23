@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-recon-agent"
-version = "1.7.0"
+version = "1.8.0"
 description = "A small, Claude-orchestrated recon/study agent for authorized targets only."
 requires-python = ">=3.10"
 # requirements.txt stays the single list of runtime dependencies (house style);
@@ -23,7 +23,7 @@ ai-collect = "collect:main"
 # Flat layout: every top-level module is listed, and tests/test_v0100.py fails
 # if one is added to the repository and left out of this list.
 py-modules = [
-    "agent", "apiclient", "caching", "collect", "completeness", "console", "demo", "detections",
+    "ad", "contained", "agent", "apiclient", "caching", "collect", "completeness", "console", "demo", "detections",
     "envelope",
     "hunt", "knowledge", "logtime", "parsers", "paths", "purple", "repeats",
     "report", "safety", "sigmarules", "state", "surface", "telemetry", "theme", "version",
