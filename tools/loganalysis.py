@@ -20,9 +20,14 @@ Two safety properties every function here upholds:
 No network. No shell. Pure file IO + parsing.
 """
 
+import bz2
+import contextlib
+import gzip
+import lzma
 import os
 import re
 import time
+import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +43,17 @@ MAX_MATCHES = 200        # cap for search
 MAX_LINE_SCAN = 4000     # chars of a line a model-supplied regex may see
 BRUTE_FORCE_THRESHOLD = 5  # failures before a success that constitute a brute force
 _TEXT_EXTS = {".log", ".txt", ".out", ".json", ".csv", ".ndjson", ".jsonl", ""}
+# logrotate: auth.log.1, then auth.log.2.gz. Up to v1.6.6 neither was listed, so
+# a hunt over a copied /var/log missed everything but the last few days.
+_ROTATED = re.compile(r"(?:\.\d{1,3}|[.-]\d{8})$")
+_OPENERS = {b"\x1f\x8b": gzip.open, b"BZh": bz2.open, b"\xfd7zXZ\x00": lzma.open}
+_NOT_TEXT = {
+    b"LPKSHHRH": "a systemd journal; export it with: journalctl --file NAME -o short-iso",
+    b"ElfFile\x00": "a Windows event log; export it to text or JSON first",
+    b"PK\x03\x04": "a zip archive; unpack it first",
+    b"\x28\xb5\x2f\xfd": "zstd-compressed; unpack it first (unzstd NAME)",
+}
+MAX_UNPACKED = 1_000_000_000     # characters read out of one compressed log
 
 
 class OutOfWorkspaceError(RuntimeError):
@@ -98,6 +114,55 @@ MAX_SUMMARY_LINE_CHARS = 8192   # one line with no newline cannot be a whole fil
 MAX_KEPT = 500                  # per list of examples kept for the output
 
 
+def _is_log_name(path: Path) -> bool:
+    name = path.name.lower()
+    for ext in (".gz", ".bz2", ".xz"):
+        name = name.removesuffix(ext)
+    name = _ROTATED.sub("", name)
+    return Path(name).suffix in _TEXT_EXTS
+
+
+class _Unpacked:
+    """readline() over a compressed log, stopping at MAX_UNPACKED or damage."""
+
+    def __init__(self, f):
+        self.f, self.left, self.cut = f, MAX_UNPACKED, False
+
+    def readline(self, limit: int = -1) -> str:
+        if self.left <= 0:
+            self.cut = True
+            return ""
+        try:
+            line = self.f.readline(limit)
+        except (OSError, EOFError, zlib.error, lzma.LZMAError):
+            self.left, self.cut = 0, True     # what came before it is still good
+            return ""
+        self.left -= len(line)
+        return line
+
+
+@contextlib.contextmanager
+def _open_log(path: Path):
+    """
+    Open a log as text whatever it is stored as: plain, compressed, or in the
+    UTF-16 that Windows tools write. All of these used to be read as plain
+    UTF-8 and produced "0 failed logins", which reads as an all-clear.
+    """
+    with open(path, "rb") as f:
+        head = f.read(16)
+    for magic, what in _NOT_TEXT.items():
+        if head.startswith(magic):
+            raise LogSourceError(f"{path.name} was NOT read: it is {what}")
+    opener = next((o for m, o in _OPENERS.items() if head.startswith(m)), None)
+    encoding = "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    if opener:
+        with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+            yield _Unpacked(f)
+    else:
+        with open(path, encoding=encoding, errors="replace") as f:
+            yield f
+
+
 def _capped_lines(f, limit: int = MAX_SUMMARY_LINE_CHARS):
     """
     The lines of an open file, each cut at `limit` characters. A log that is
@@ -122,17 +187,22 @@ class _LineStream:
         self.path = path
         self.read = 0
         self.truncated = False
+        self.damaged = False
 
     def __iter__(self):
-        with open(self.path, encoding="utf-8", errors="replace") as f:
+        with _open_log(self.path) as f:
             for line in _capped_lines(f):
                 if self.read >= MAX_SUMMARY_LINES:
                     self.truncated = True
                     return
                 self.read += 1
                 yield line.rstrip("\r\n")
+            self.truncated = self.damaged = getattr(f, "cut", False)
 
     def notice(self) -> str:
+        if self.damaged:
+            return (f"!! DAMAGED: this compressed log could only be read for {self.read:,} "
+                    f"line(s), so what follows covers part of it at best. Get a fresh copy.")
         if not self.truncated:
             return ""
         return (f"!! TRUNCATED: only the first {self.read:,} lines of this file were "
@@ -179,7 +249,7 @@ def _workspace_files(root: Path) -> list:
                 continue
             if not _is_inside(root, resolved):
                 continue
-            if resolved.suffix.lower() in _TEXT_EXTS and resolved.is_file():
+            if _is_log_name(resolved) and resolved.is_file():
                 files.append(resolved)
     return files
 
@@ -201,12 +271,12 @@ def list_sources(workspace: str) -> dict:
     rows = []
     for p in files:
         try:
-            with open(p, encoding="utf-8", errors="replace") as f:
+            with _open_log(p) as f:
                 n = sum(1 for _ in _capped_lines(f))
             rel = p.name if root.is_file() else str(p.relative_to(root))
             rows.append(f"{rel}\t{p.stat().st_size} bytes\t{n} lines")
-        except OSError as e:
-            rows.append(f"{p}\t<unreadable: {e}>")
+        except (OSError, LogSourceError) as e:
+            rows.append(f"{p.name}\t<unreadable: {e}>")
 
     body = "\n".join(rows) if rows else "(no readable log files found)"
     return {
@@ -225,7 +295,7 @@ def read_lines(workspace: str, source: str = "", start: int = 1, count: int = 10
     start = max(1, int(start))
 
     out = []
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with _open_log(path) as f:
         for i, line in enumerate(_capped_lines(f), start=1):
             if i < start:
                 continue
@@ -332,7 +402,7 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
     hits = []
     stopped_at = None
     deadline = time.monotonic() + SEARCH_BUDGET_S
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with _open_log(path) as f:
         for i, line in enumerate(_capped_lines(f), start=1):
             # Truncate BEFORE matching: it bounds the input, the timeout
             # bounds the work, and the budget covers the whole file rather
@@ -385,6 +455,7 @@ _RE_ACCEPTED = re.compile(r"^Accepted (?P<method>\S+) for (?P<user>\S+)" + _SSH_
 _RE_SUDO = re.compile(r"^(?P<user>\S+)\s*:.*?COMMAND=(?P<cmd>.+)$")
 _RE_NEWUSER = re.compile(r"^new user: name=(?P<user>[^,]+)")
 _SSHD = {"sshd", "sshd-session"}
+_AUTH_PROGS = _SSHD | {"sudo", "su", "useradd", "adduser", "login", "systemd-logind", "CRON"}
 
 
 def _message(line: str) -> tuple:
@@ -459,6 +530,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     events_by_ip: dict[str, list[tuple]] = {}
     year_epoch = 0
     prev_month = None
+    recognised = lineno = 0
 
     for lineno, line in enumerate(stream, start=1):
         ts = _parse_syslog_ts(line)
@@ -469,6 +541,8 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         key = (year_epoch, ts if ts is not None else (0, 0, 0, 0, 0), lineno)
 
         prog, msg, times = _message(line)
+        if prog in _AUTH_PROGS or msg.startswith(("Failed ", "Accepted ")):
+            recognised += 1
         ssh = prog in _SSHD or not prog
         if ssh and (m := _RE_FAILED.match(msg)):
             ip, user = m.group("ip"), _shown_user(m.group("user"))
@@ -509,6 +583,11 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     brute_then_success.sort()
 
     lines = []
+    if lineno and not recognised:
+        lines.append(
+            "!! NOT AN AUTH LOG: no sshd, sudo, su or useradd line was found in "
+            f"{lineno} line(s), so the zeros below are not a clean result. Look at the "
+            "file with read_lines.")
     lines.append(f"Total failed logins: {sum(failed_by_ip.values())}")
     if failed_by_ip:
         lines.append("Top source IPs by failed attempts:")
@@ -587,6 +666,7 @@ _SCANNER_UA = re.compile(r"(sqlmap|nikto|nmap|gobuster|dirbuster|masscan|hydra|f
 KNOWN_TOOL_UAS = (
     ("nmap", re.compile(r"Nmap Scripting Engine", re.I)),
     ("whatweb", re.compile(r"WhatWeb", re.I)),
+    ("ai-recon-agent", re.compile(r"ai-recon-agent", re.I)),
     ("gobuster", re.compile(r"gobuster", re.I)),
     ("ffuf", re.compile(r"Fuzz Faster U Fool|\bffuf\b", re.I)),
     ("feroxbuster", re.compile(r"feroxbuster", re.I)),
@@ -626,7 +706,7 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
     by_ip: Counter = Counter()
     by_status: Counter = Counter()
     scanners: set[str] = set()
-    suspicious: list[str] = []
+    suspicious: Counter = Counter()      # the same request again is one line, counted
     suspicious_total = 0
     tools_seen: dict = {}
     total = 0
@@ -666,10 +746,10 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
             scanners.add(f"{ip} ({ua[:60]})")
         if _SUSPICIOUS_PATH.search(path_req) or _SUSPICIOUS_PATH.search(_decoded(path_req)):
             suspicious_total += 1
-            if len(suspicious) >= 50:   # only the first 50 are ever printed
-                continue
             flag = "  <-- HTTP 200!" if m.group("status") == "200" else ""
-            suspicious.append(f"{ip} {method} {path_req[:120]} [{m.group('status')}]{flag}")
+            shown = f"{ip} {method} {path_req[:120]} [{m.group('status')}]{flag}"
+            if shown in suspicious or len(suspicious) < 50:   # only 50 are ever printed
+                suspicious[shown] += 1
 
     considered = total + unparsed
     lines = [f"Parsed {total} of {considered} non-empty lines."]
@@ -712,8 +792,8 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
             lines.append(f"  {s}")
     if suspicious:
         lines.append(f"Suspicious requests ({suspicious_total}):")
-        for s in suspicious[:50]:
-            lines.append(f"  {s}")
+        for s, n in suspicious.items():
+            lines.append(f"  {s}" + (f"  (x{n})" if n > 1 else ""))
     elif total:
         lines.append(
             "No suspicious requests matched the built-in patterns "
@@ -764,6 +844,13 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
     else:
         paths = _workspace_files(root)[:MAX_TIMELINE_SOURCES]
     needle = str(contains or "")[:MAX_CONTAINS]
+    # An address is matched whole: 10.10.10.5 is not 10.10.10.50.
+    whole = re.compile(rf"(?<![\w.]){re.escape(needle)}(?![\w]|\.\d)") \
+        if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", needle) else None
+
+    def wanted(line: str) -> bool:
+        return bool(whole.search(line)) if whole else needle in line
+
     try:
         limit = max(1, min(int(limit), MAX_TIMELINE_EVENTS))
     except (TypeError, ValueError):
@@ -772,29 +859,33 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
     fallback_year = max((datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).year
                          for p in paths), default=datetime.now(timezone.utc).year)
     clock = logtime.Clock(fallback_year)
-    kept, per_source = [], {}
+    kept, per_source, skipped = [], {}, []
 
     for order, path in enumerate(paths):
         rel = path.name if root.is_file() else str(path.relative_to(root))
         stats = {"timed": 0, "untimed": 0, "truncated": False}
         months, rows = [], []
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for lineno, line in enumerate(_capped_lines(f), start=1):
-                if lineno > MAX_LINES_PER_SOURCE:
-                    stats["truncated"] = True
-                    break
-                line = line.rstrip("\n")
-                parsed = logtime.parse_line(line[:MAX_LINE_SCAN])
-                clock.observe(parsed)
-                if parsed is None:
-                    stats["untimed"] += 1
-                    continue
-                stats["timed"] += 1
-                syslog = parsed[0] == "syslog"
-                months.append(parsed[1][0] if syslog else None)
-                if needle and needle not in line:
-                    continue
-                rows.append((len(months) - 1, order, rel, lineno, line, parsed))
+        try:
+            with _open_log(path) as f:
+                for lineno, line in enumerate(_capped_lines(f), start=1):
+                    if lineno > MAX_LINES_PER_SOURCE:
+                        stats["truncated"] = True
+                        break
+                    line = line.rstrip("\n")
+                    parsed = logtime.parse_line(line[:MAX_LINE_SCAN])
+                    clock.observe(parsed)
+                    if parsed is None:
+                        stats["untimed"] += 1
+                        continue
+                    stats["timed"] += 1
+                    syslog = parsed[0] == "syslog"
+                    months.append(parsed[1][0] if syslog else None)
+                    if needle and not wanted(line):
+                        continue
+                    rows.append((len(months) - 1, order, rel, lineno, line, parsed))
+        except LogSourceError as e:
+            skipped.append(str(e))
+            continue
         years = logtime.syslog_years(months, 0)    # offsets from the final year
         for idx, order_, rel_, lineno, line, parsed in rows:
             kept.append((years[idx], order_, rel_, lineno, line, parsed))
@@ -820,6 +911,7 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
         extra = f", {st['untimed']} without a timestamp" if st["untimed"] else ""
         cut = f", cut at {MAX_LINES_PER_SOURCE} lines" if st["truncated"] else ""
         head.append(f"  {rel}: {st['timed']} timed{extra}{cut}")
+    head += [f"  !! {x}" for x in skipped]
     if len(events) > len(shown):
         head.append(f"More events than shown. The last one shown is at "
                     f"{shown[-1][0].strftime('%Y-%m-%dT%H:%M:%SZ')}; narrow with "

@@ -626,6 +626,14 @@ job for ports, and only for identical real banners in bulk: a domain controller
 can have more than 25 open ports that a slow scan leaves unnamed, and hiding
 those would be worse than listing a decoy.
 
+Scanners run without proxy variables and without the API key (`_tool_env`,
+v1.6.7). A proxy is a third machine between the tool and the target, and the
+allowlist only speaks for the target.
+
+Logs are opened in one place, `_open_log` (v1.6.7). It unpacks gzip, bzip2 and
+xz up to a limit, reads UTF-16, and refuses binary formats by name. A log that
+could not be read must never come out as zero events.
+
 Results are cleaned once, in the agent loop (v1.6.4). `parsers.visible` turns
 control characters into text before a result reaches the screen, the report or
 the model. They're shown and not deleted, because an escape code planted in a

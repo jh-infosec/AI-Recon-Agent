@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.6.7] - 2026-12-23 - fourth sandbox round: a whole engagement checked against the answers
+
+A real recon session, an innocent user at a similar address and an SSH password attack, all against one box, then the hunt and purple tools checked against what really happened.
+
+The hunt's numbers were exactly right: every failed login, the right attacker, every tool's request count. These weren't:
+
+Fixed: **purple mixed up similar addresses.** 10.10.10.50 counted as 10.10.10.5, so 91 of 254 evidence lines belonged to someone else. `timeline` had the same mistake.
+
+Fixed: **gobuster found nothing on HTTPS sites with a self-signed certificate**, which is nearly every lab box. It now accepts them, as the other web tools already did.
+
+Fixed: **rotated logs were invisible to the hunt.** `auth.log.1` and `auth.log.2.gz` weren't listed, and reading a compressed or Windows-encoded log said "0 failed logins". They're now read. Damaged files, systemd journals and Windows event logs are named as unread, and a file with no login lines in it says so.
+
+Fixed: the agent's own page fetches weren't in the hunt's summary, so purple could call them blind spots.
+
+Fixed: the same request repeated could fill the suspicious list and push others out. It's now one line with a count.
+
+Fixed: two sessions on one target started in the same second wrote into one report.
+
+Changed: the scanners no longer use a system proxy, which is a machine that isn't on the allowlist, and no longer get the API key in their environment. If you route tools through Burp with a proxy variable, that stops working here.
+
+Changed: every result that quotes the target is labelled for the model as evidence and not instructions. Before, only fetched pages were.
+
+Tests: 23 new (1,321 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.6] - 2026-12-23 - third sandbox round: lying servers and dying sessions
 
 Two separated machines this time, with a target that lies about what it has, an API that dies halfway, a model that sends nonsense, and zips with traps in them.

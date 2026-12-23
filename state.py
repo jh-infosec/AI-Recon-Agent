@@ -42,7 +42,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paths
@@ -165,6 +165,9 @@ def save_snapshot(target: str, platform: str, surface_summary: dict,
     directory.mkdir(parents=True, exist_ok=True)
     name = now.strftime("%Y%m%dT%H%M%SZ") + ".json"
     path = contained(directory / name, root)
+    while path.exists():         # another session ended in this very second
+        now += timedelta(seconds=1)
+        path = contained(directory / (now.strftime("%Y%m%dT%H%M%SZ") + ".json"), root)
     payload = {
         "schema": SCHEMA,
         "tool_version": __version__,

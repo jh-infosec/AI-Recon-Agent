@@ -149,6 +149,22 @@ def _json_events(events: list) -> list:
     return out
 
 
+def _own_name(base: str) -> str:
+    """
+    Claim a report name. Two sessions on one target can start in the same
+    second, and both then wrote into one file.
+    """
+    name, n = base, 2
+    while True:
+        try:
+            with open(REPORTS_DIR / f"{name}.md", "x", encoding="utf-8"):
+                return name
+        except FileExistsError:
+            name, n = f"{base}-{n}", n + 1
+        except OSError:          # cannot be written at all; reported on first use
+            return name
+
+
 @contextlib.contextmanager
 def _append_to(rep):
     """
@@ -198,7 +214,7 @@ class SessionReport:
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.ended_at = None
         stamp = self.started_at.replace(":", "").replace("-", "")
-        base = f"{stamp}_{target.replace('.', '-').replace(':', '-')}"
+        base = _own_name(f"{stamp}_{target.replace('.', '-').replace(':', '-')}")
         self.path = REPORTS_DIR / f"{base}.md"
         self.html_path = REPORTS_DIR / f"{base}.html"
         self.json_path = REPORTS_DIR / f"{base}.json"
@@ -765,7 +781,7 @@ class PurpleReport:
         self.ended_at = None
         stamp = self.started_at.replace(":", "").replace("-", "")
         safe = "".join(c if c.isalnum() else "-" for c in self.target)[:40]
-        base = f"purple_{stamp}_{safe}"
+        base = _own_name(f"purple_{stamp}_{safe}")
         self.path = REPORTS_DIR / f"{base}.md"
         self.html_path = REPORTS_DIR / f"{base}.html"
         self.json_path = REPORTS_DIR / f"{base}.json"
@@ -1077,7 +1093,7 @@ class HuntReport:
         self.ended_at = None
         stamp = self.started_at.replace(":", "").replace("-", "")
         safe = "".join(c if c.isalnum() else "-" for c in workspace_label)[:40]
-        base = f"hunt_{stamp}_{safe}"
+        base = _own_name(f"hunt_{stamp}_{safe}")
         self.path = REPORTS_DIR / f"{base}.md"
         self.html_path = REPORTS_DIR / f"{base}.html"
         self.json_path = REPORTS_DIR / f"{base}.json"

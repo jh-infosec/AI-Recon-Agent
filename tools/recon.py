@@ -25,6 +25,7 @@ and both still pass through the same assert_authorized() gate.
 import ftplib
 import http.client
 import ipaddress
+import os
 import shlex
 import shutil
 import socket
@@ -93,12 +94,23 @@ def _require_binary(name: str, apt_pkg: str) -> str:
     return path
 
 
+def _tool_env() -> dict:
+    """
+    The environment the scanners run in: no proxy settings, because a proxy is
+    a third machine that is not on the allowlist, and no API key, because none
+    of them needs it.
+    """
+    return {k: v for k, v in os.environ.items()
+            if not k.lower().endswith("_proxy") and k != "ANTHROPIC_API_KEY"}
+
+
 def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> dict:
     try:
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
+            env=_tool_env(),
             # A share or file name in another encoding must not cost the result.
             encoding="utf-8",
             errors="replace",
@@ -418,6 +430,11 @@ def run_gobuster(
     # and -q meant there was nothing to diagnose it with. The parser only
     # matches lines beginning with a path, so the banner is ignored.
     cmd = [binary, "dir", "-u", url, "-w", str(wl), "-t", GOBUSTER_THREADS]
+    if https:
+        # Lab boxes use self-signed certificates and gobuster refuses them, so
+        # until v1.6.7 it found nothing on any HTTPS site. See fetch_page for
+        # why not checking is right here.
+        cmd.append("-k")
 
     result = _run(cmd, timeout=300)
     parsed = parsers.parse_gobuster(result.get("stdout", ""))
@@ -758,7 +775,8 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     ctx.verify_mode = ssl.CERT_NONE
 
     opener = urllib.request.build_opener(
-        _SameHostRedirect(target), urllib.request.HTTPSHandler(context=ctx)
+        _SameHostRedirect(target), urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.ProxyHandler({}),   # straight to the target, see _tool_env
     )
     opener.addheaders = [("User-Agent", "ai-recon-agent (study tool)")]
 

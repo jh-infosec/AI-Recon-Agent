@@ -154,6 +154,15 @@ def _hunt_texts(hunt: dict) -> list:
     return texts
 
 
+def _names_ip(line: str, ip: str) -> bool:
+    """
+    True if the line holds this address whole. A plain substring test took
+    10.10.10.50 for 10.10.10.5, and in the v1.6.7 sandbox run 91 of 254
+    evidence lines were another machine's.
+    """
+    return re.search(rf"(?<![\w.:]){re.escape(ip)}(?![\w:]|\.\d)", line) is not None
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -207,7 +216,7 @@ def step_candidates(step: dict, hunt: dict, attacker_ip: str = "") -> list:
     for text in _hunt_texts(hunt):
         for line in text.splitlines():
             line = line.strip()[:MAX_LINE_CHARS]
-            if (not line or (attacker_ip and attacker_ip not in line)
+            if (not line or (attacker_ip and not _names_ip(line, attacker_ip))
                     or not all(t in line for t in group)):
                 continue
             key = _norm(line)
@@ -298,7 +307,7 @@ def evidence_lines(hunt: dict, attacker_ip: str = "", steps: list | None = None)
     for text in _hunt_texts(hunt):
         for line in text.splitlines():
             line = line.strip()
-            if not line or (attacker_ip and attacker_ip not in line):
+            if not line or (attacker_ip and not _names_ip(line, attacker_ip)):
                 continue
             line = line[:MAX_LINE_CHARS]
             key = _norm(line)

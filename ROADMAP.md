@@ -304,6 +304,12 @@ stay that way until a box gives them something to do.
   with every port open are recognised and reported as what they are. An API
   failure keeps the session's results. `ship.sh` ignores older zips.
 
+## v1.6.7 - fourth sandbox round (shipped)
+
+- A full red, blue and purple engagement checked against a known answer key.
+  Similar addresses no longer mixed up, gobuster works on HTTPS lab boxes, and
+  the hunt reads rotated, compressed and Windows-encoded logs.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.
