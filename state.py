@@ -472,7 +472,14 @@ def load_latest(target: str, root: Path = STATE_DIR) -> dict | None:
     Walks backwards through the history rather than giving up on the newest
     file: a corrupt snapshot should cost you that one run's memory, not the
     whole record of the box.
+
+    A session that ran no tool says nothing, so it is passed over. One that was
+    stopped early knows less than the one before it, so what earlier sessions
+    finished within a day of it is added. Until v1.10.1 a rejected API key was
+    enough to forget a finished scan. Older than a day is not added: a lab
+    address may be a different box by then.
     """
+    newest = blank = None
     for path in reversed(snapshots(target, root)):
         try:
             if path.stat().st_size > MAX_SNAPSHOT_BYTES:
@@ -484,9 +491,40 @@ def load_latest(target: str, root: Path = STATE_DIR) -> dict | None:
         # with it rather than costing one run's memory.
         except (OSError, ValueError, TypeError, StateError, RecursionError):
             continue
-        data["source"] = path.name
-        return data
-    return None
+        if not data["surface"]["scanned"] and not _as_list(raw.get("tool_calls")):
+            if blank is None:
+                blank = data
+                blank["source"] = path.name
+            continue
+        if newest is None:
+            newest = data
+            newest["source"] = path.name
+        elif not _within_a_day(data["timestamp"], newest["timestamp"]):
+            break
+        else:
+            _add_older(newest["actions"], data["actions"])
+    return newest or blank
+
+
+def _within_a_day(older: str, newer: str) -> bool:
+    try:
+        gap = (datetime.strptime(newer, "%Y-%m-%dT%H:%M:%SZ")
+               - datetime.strptime(older, "%Y-%m-%dT%H:%M:%SZ")).total_seconds()
+    except ValueError:
+        return False
+    return 0 <= gap <= 86_400
+
+
+def _add_older(actions: dict, older: dict) -> None:
+    """Fill gaps from an earlier session. What the newer one says is kept."""
+    for key, value in older.items():
+        mine = actions.get(key)
+        if isinstance(value, dict):
+            actions[key] = {**value, **(mine or {})}
+        elif isinstance(value, list):
+            actions[key] = [*(mine or []), *(v for v in value if v not in (mine or []))]
+        elif not mine:
+            actions[key] = value
 
 
 # --------------------------------------------------------------------------- #

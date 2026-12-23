@@ -53,6 +53,7 @@ from version import __version__
 # (error) so a harness can tell "partial" from "broken".
 EXIT_OK = 0
 EXIT_ERROR = 1
+EXIT_KEY = 4  # the API key was rejected
 EXIT_INCOMPLETE = 3  # noqa: F401
 
 MODEL = "claude-sonnet-5-5"
@@ -420,7 +421,7 @@ def main():
             if not _use_held():
                 report.log_incomplete(f"the API call failed: {type(exc).__name__}")
             report.finalize_note()
-            sys.exit(EXIT_ERROR)
+            sys.exit(EXIT_KEY if type(exc).__name__ == "AuthenticationError" else EXIT_ERROR)
 
         assistant_content = []
         tool_results = []

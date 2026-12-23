@@ -105,6 +105,11 @@ def after(code: int, kind: str, before: set) -> None:
     """Say how it went in plain words, then offer the new report."""
     new = [r for r in reports() if r["path"] not in before and r["kind"] == kind]
     print()
+    if code == 4:
+        os.environ.pop(apiclient.KEY_VAR, None)
+        print(console.warn("The API key was not accepted, so the menu has forgotten it. "
+                           "Choose the same thing again and it will ask for a new one."))
+        return
     if code == 0:
         print(console.finding("Finished."))
     elif code == 3:

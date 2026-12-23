@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.10.1] - 2026-12-23 - a rejected key no longer forgets your last scan
+
+Fixed: **a session that failed at the start wiped the memory of the one before it.** A rejected API key was enough. The reports were safe, but the next scan no longer knew what had been finished and could do it again at your cost. A session where nothing ran is now not saved at all.
+
+Fixed: a scan stopped early with Ctrl+C had the same effect for the steps it didn't reach. What was finished in the day before is now kept. Older than that isn't, because a lab address may be a different box by then.
+
+Fixed: after a rejected key, the menu went on saying the key was set. It now forgets it and asks again.
+
+Changed: exit code 4 means the API key was rejected.
+
+Tested through the menu against Samba running as a domain controller: scan, stop, scan again, hunt through the logs that left, and compare the two. The model was a scripted stand-in.
+
+Tests: 6 new (1,479 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.10.0] - 2026-12-23 - one command to start
 
 Added: `./start`. It sets the project up the first time and opens a menu for everything. It shows the command behind each choice, so you can learn them. It never adds a target for you, never saves the API key, and asks before anything that costs money.

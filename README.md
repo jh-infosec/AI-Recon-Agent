@@ -459,7 +459,7 @@ machines someone scanned, along with their services and paths.
 
 `agent.py` exits `0` when the methodology coverage gate is satisfied, `3` when
 the session ran but left gaps (a web port never fingerprinted, a discovered
-hostname never fuzzed), and `1` on error. The distinct code exists so a harness
+hostname never fuzzed), `1` on error, and `4` when the API key was rejected. The distinct code exists so a harness
 can tell "incomplete" from "broken" - and so you notice when the agent declared
 itself finished before it was. A web check counts as satisfied only when the
 tool produced usable output: a scan that was blocked, timed out, or came back

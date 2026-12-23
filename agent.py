@@ -69,6 +69,7 @@ from version import __version__
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_INCOMPLETE = 3
+EXIT_KEY = 4          # the API key was rejected; ./start asks for it again
 
 # Sonnet 5.5 is the sweet spot here: frontier agentic/tool-use quality at
 # Sonnet pricing, which matters because each session fires many tool-use
@@ -992,6 +993,14 @@ def main():
                 "Call it now with the complete payload, covering everything you found "
                 "including your most recent results.")})
 
+    if (api_error or stopped) and not call_log.entries():
+        # Nothing ran, so there is nothing to report or remember. Saving it
+        # anyway made the next session forget the last real one (v1.10.1).
+        for p in (report.path, report.html_path):
+            p.unlink(missing_ok=True)
+        print("\n" + console.agent("agent", "Nothing was scanned, so nothing was saved."))
+        sys.exit(EXIT_KEY if api_error == "AuthenticationError" else EXIT_ERROR)
+
     # --- coverage gate -----------------------------------------------------
     # Deterministic, and deliberately not a second model pass: the failure
     # being caught is a model declaring completion it did not reach, and
@@ -1115,7 +1124,7 @@ def main():
     if not summary["complete"]:
         print(f"[agent] Methodology incomplete: {', '.join(summary['missed'])}")
     if api_error:
-        sys.exit(EXIT_ERROR)
+        sys.exit(EXIT_KEY if api_error == "AuthenticationError" else EXIT_ERROR)
     if not completed or not summary["complete"]:
         sys.exit(EXIT_INCOMPLETE)
 

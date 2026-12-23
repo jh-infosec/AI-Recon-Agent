@@ -51,6 +51,7 @@ from version import __version__
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+EXIT_KEY = 4  # the API key was rejected
 EXIT_INCOMPLETE = 3
 
 MODEL = "claude-sonnet-5-5"
@@ -711,7 +712,7 @@ def main():
             print(explain(e))
             report.log_incomplete(f"the API call failed: {type(e).__name__}")
             report.finalize(telemetry.summary())
-            sys.exit(EXIT_ERROR)
+            sys.exit(EXIT_KEY if type(e).__name__ == "AuthenticationError" else EXIT_ERROR)
         telemetry.record(getattr(response, "usage", None))
 
         block = next((b for b in response.content if b.type == "tool_use"), None)

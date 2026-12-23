@@ -337,6 +337,11 @@ stay that way until a box gives them something to do.
 - `./start`: first-time setup and a menu for every part, a timer on long scans,
   and messages that say what to type next.
 
+## v1.10.1 - nothing forgotten (shipped)
+
+- A rejected key or an early stop no longer makes the next scan forget finished
+  work. Found by running the menu end to end against a practice domain controller.
+
 ## Next
 
 - auditd logs and Sigma rules for privilege escalation.
