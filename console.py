@@ -25,6 +25,9 @@ where this output ends up.
 
 import os
 import sys
+import threading
+import time
+from contextlib import contextmanager
 
 import ad
 import theme
@@ -557,3 +560,56 @@ def highlights(tool_name: str, parsed: dict) -> list:
         extra = len(out) - cap
         out = out[:cap] + [f"...and {extra} more (full detail in the report)"]
     return out
+
+
+# What each tool is doing, for the line shown while it runs.
+TOOL_LABELS = {
+    "run_nmap": "Scanning ports", "run_whatweb": "Fingerprinting the website",
+    "run_gobuster": "Looking for hidden web folders", "run_ffuf": "Looking for hidden files or sites",
+    "generate_wordlist": "Building a wordlist", "run_dns_enum": "Asking DNS",
+    "run_smb_enum": "Asking about Windows shares and users", "run_smb_share_list": "Listing a share",
+    "run_ldap_enum": "Asking the directory", "run_ftp_enum": "Trying anonymous FTP",
+    "run_rpcinfo": "Asking about RPC services", "run_rsync_list": "Listing rsync folders",
+    "run_redis_check": "Checking Redis", "run_snmp_check": "Asking SNMP",
+    "run_nfs_enum": "Listing NFS shares", "fetch_page": "Opening a page",
+    "searchsploit_lookup": "Looking up known exploits",
+}
+WORKING_DELAY = 2.0
+
+
+@contextmanager
+def working(what: str, hint: str = "Ctrl+C stops and saves"):
+    """
+    "Scanning ports, 1m 20s" on one line while something slow runs, so a long
+    scan doesn't look frozen. Only on a real terminal, and wiped afterwards, so
+    a saved log or a pipe never sees it.
+    """
+    try:
+        live = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    except (AttributeError, ValueError):
+        live = False
+    if not live:
+        yield
+        return
+    done, start, shown = threading.Event(), time.monotonic(), []
+
+    def tick():
+        wait = WORKING_DELAY
+        while not done.wait(wait):
+            wait = 1.0
+            s = int(time.monotonic() - start)
+            took = f"{s // 60}m {s % 60:02}s" if s >= 60 else f"{s}s"
+            sys.stdout.write("\r\033[K" + note(f"{what}, {took}" + (f"  ({hint})" if hint else "")))
+            sys.stdout.flush()
+            shown.append(1)
+
+    t = threading.Thread(target=tick, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join()
+        if shown:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()

@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.10.0] - 2026-12-23 - one command to start
+
+Added: `./start`. It sets the project up the first time and opens a menu for everything. It shows the command behind each choice, so you can learn them. It never adds a target for you, never saves the API key, and asks before anything that costs money.
+
+Added: the API key is asked for when it's missing, hidden as you paste. Spaces and quotes that come along with a copy are removed, and half a key is noticed before it's used.
+
+Added: a timer while a scan or the model is busy, so a long scan doesn't look frozen.
+
+Added: `python purple.py --latest` compares the newest recon and hunt reports.
+
+Changed: `python agent.py 10.10.11.123` and `python hunt.py samples` work. The older `--target` and `--logs` still do.
+
+Changed: messages say what to type next. A box that isn't in the list shows the lines to add. A key that's rejected, or an account out of credit, says so. The menu points out when the machine has no network or the VPN looks disconnected.
+
+Fixed: a Tab or a wrong indent in `config/targets.yaml` gave a page of Python errors. It now names the line. Nothing is allowed until the file reads correctly, as before.
+
+Tested as a new user on a clean copy, from first setup to quitting, with a scripted stand-in for the model.
+
+Tests: 25 new (1,473 passed, 6 skipped without a Shadowfax checkout).
+
+## [1.9.0] - 2026-12-23 - Linux privilege escalation
+
+Added: `foothold.sh` and `privesc.py`. The agent stops at the door of a box, so this part starts with you: once you have a shell, run the script there and read its output here. The script only reads and saves nothing on the target. The second half works offline, needs no API key and costs nothing. It ranks what could lead to root, says why, how to fix it and what to study. It doesn't say how to use any of it.
+
+It covers sudo and doas rules, SUID and SGID files, capabilities, cron, systemd, writable system files, library, Python and PATH folders, groups, container sockets, NFS, keys, hashes, passwords in files and history, open terminal sessions and services only the box itself can reach. Passwords, hashes and keys are never printed, only where they are.
+
+Tested on Ubuntu 22.04 and 26.04 with 28 weaknesses planted (all found), a second box with harder ones and things that only look bad (none of those reported), a BusyBox system, and clean installs of both, which gave no high or medium findings. One known gap: a home-made SUID program that was compiled statically can hide the name of the command it calls. It's still listed as unusual.
+
+Anything missing, cut short or timed out is listed as not checked.
+
+Fixed: **the hunt reported refused sudo commands as if they had run.** A line saying `carol : user NOT in sudoers` came back as "carol ran id". Refused attempts now have their own list.
+
+Added: the hunt's `auth_summary` reads failed and successful `su`, new accounts with uid 0, accounts changed to uid 0, additions to groups close to root, root shells through sudo, password, shell and crontab changes, and cron jobs that run from `/tmp` or a hidden file. Built on logs these programs really wrote. pkexec and doas are read from their documented format and haven't been seen live.
+
+Worth knowing: sudo on Ubuntu 26.04 (sudo-rs) logged nothing when it refused a command. The hunt says so when it recognises that sudo. It also says when a sudo line has no session line to go with it, because any local user can write such a line.
+
+Tests: 62 new (1,447 passed, 7 skipped without BusyBox and a Shadowfax checkout).
+
 ## [1.8.2] - 2026-12-23 - other Linux systems
 
 Added: `python agent.py --check` says which tools, Python packages and wordlists this machine is missing and gives the command to get them. It works before anything is installed, contacts nothing and never shows the API key.

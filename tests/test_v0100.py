@@ -113,7 +113,7 @@ def test_ai_recon_init_end_to_end(tmp_path):
 def test_no_target_and_no_init_is_a_usage_error():
     r = subprocess.run([sys.executable, str(ROOT / "agent.py")], capture_output=True,
                        text=True, timeout=60)
-    assert r.returncode == 2 and "--target is required" in r.stderr
+    assert r.returncode == 2 and "which box?" in r.stderr
 
 
 # --------------------------------------------------------------------------- #
@@ -145,7 +145,9 @@ def test_every_top_level_module_is_packaged(pyproject):
 def test_every_console_command_points_at_a_real_main(pyproject):
     scripts = pyproject["project"]["scripts"]
     assert set(scripts) == {"ai-recon", "ai-hunt", "ai-purple", "ai-demo",  # ai-demo: v1.3.0
-                            "ai-sigma", "ai-collect"}  # v1.4.0
+                            "ai-sigma", "ai-collect",  # v1.4.0
+                                "ai-privesc",  # v1.9.0
+                                "ai-start"}  # v1.10.0
     for target in scripts.values():
         module, func = target.split(":")
         assert func == "main" and module in pyproject["tool"]["setuptools"]["py-modules"]

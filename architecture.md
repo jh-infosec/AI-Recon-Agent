@@ -765,6 +765,35 @@ homelab targets only, never this machine, a validated user, and a remote
 script built only from datetimes and a folder name. Its time window ends
 before its own login so that login is never analysed (v1.4.0).
 
+### start and menu.py
+
+A front door, not a second way in (v1.10.0). The menu only runs the same scripts
+with the same arguments a person would type, so every check they make still
+applies. It opens the allowlist in an editor and never writes an entry, because
+typing it is the point (see safety.py). The key lives in the menu's own
+environment and ends with it. Network hints come from local settings only and
+send nothing to the target.
+
+### foothold.sh and privesc.py
+
+The only part about the inside of a box, and split so the tool still never logs
+in (v1.9.0). The student runs `foothold.sh` by hand; `privesc.py` reads the text
+offline, with fixed rules and no model.
+
+Every output line starts with its section name, added after the content is read,
+so text inside a file on the target can't pose as another section. `echo` isn't
+used for names, because dash turns `\n` in one into a real new line. The script
+sits inside `main`, so half a download does nothing and no command can swallow
+the rest of it from standard input.
+
+Whether something is writable is asked of the kernel (`[ -w ]`), so ACLs and
+groups count. For a file root runs, every folder above it is asked too, except
+sticky ones. Each section says when it began and ended, and a missing end is
+reported as not checked.
+
+It names weaknesses and never gives a command that uses one, for the same reason
+the recon side has no exploit tool.
+
 ### report.py
 
 `SessionReport` and `HuntReport`, both rendering Markdown and self-contained

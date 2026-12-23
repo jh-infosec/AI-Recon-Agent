@@ -35,7 +35,6 @@ Requires: ANTHROPIC_API_KEY in the environment.
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -45,7 +44,7 @@ import anthropic
 import caching
 import completeness
 import console
-from apiclient import call_with_retry, explain
+from apiclient import call_with_retry, explain, get_key
 from report import PurpleReport
 from telemetry import Telemetry
 from version import __version__
@@ -624,13 +623,30 @@ def build_prompt(recon: dict, hunt: dict, steps: list, lines: list, attacker_ip:
 # --------------------------------------------------------------------------- #
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--recon", required=True, help="A recon JSON report from reports/")
-    parser.add_argument("--hunt", required=True, help="A hunt JSON report from reports/")
+        description="Compare a recon report with a hunt through the same box's logs: which steps "
+                    "were seen, and which were blind spots.",
+        epilog="examples:\n  python purple.py --latest\n"
+               "  python purple.py --recon reports/<recon>.json --hunt reports/hunt_<...>.json\n\n"
+               "Or run ./start for a menu.",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--latest", action="store_true",
+                        help="use the newest recon report and the newest hunt report")
+    parser.add_argument("--recon", help="a recon JSON report from reports/")
+    parser.add_argument("--hunt", help="a hunt JSON report from reports/")
     parser.add_argument("--attacker-ip", default="",
                         help="The attacking machine's IP, to pick out its log lines")
     parser.add_argument("--version", action="version", version=f"ai-recon-agent {__version__}")
     args = parser.parse_args()
+    if args.latest:
+        import menu
+        for kind in ("recon", "hunt"):
+            newest = next((r for r in menu.reports() if r["kind"] == kind), None)
+            if newest and not getattr(args, kind):
+                setattr(args, kind, str(newest["path"]))
+                print(console.agent("purple", f"newest {kind}: {newest['path'].name} ({newest['what']})"))
+    if not args.recon or not args.hunt:
+        parser.error("no recon and hunt report to compare yet; do one of each first" if args.latest else
+                     "which reports? Use --latest for the newest of each  (or run ./start for a menu)")
 
     try:
         recon = load_report(args.recon, "ai-recon-agent/recon-report")
@@ -658,9 +674,8 @@ def main():
             st["candidate_lines"] = found
     tools_by_step = {st["step"]: st["tool"] for st in steps}
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = get_key()
     if not api_key:
-        print("[error] Set ANTHROPIC_API_KEY in your environment first.")
         sys.exit(EXIT_ERROR)
 
     client = anthropic.Anthropic(api_key=api_key)
@@ -690,7 +705,8 @@ def main():
                 tool_choice={"type": "tool", "name": forced},
                 messages=caching.with_cache_breakpoint(msgs))
         try:
-            response = call_with_retry(_create)
+            with console.working("Claude is comparing the two reports", ""):
+                response = call_with_retry(_create)
         except Exception as e:  # noqa: BLE001
             print(explain(e))
             report.log_incomplete(f"the API call failed: {type(e).__name__}")
@@ -761,7 +777,8 @@ def main():
     report.finalize(t)
 
     print("\n" + console.agent("purple", "Done. Reports:"))
-    for path in (report.path, report.html_path, report.json_path):
+    print(console.finding(f"Read this one: {report.html_path}"))
+    for path in (report.path, report.json_path):
         print(console.note(str(path)))
     print(console.note(f"{t['turns']} call(s), estimated ${t['estimated_cost_usd']:.4f}"))
     if accepted is None:
@@ -781,4 +798,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[purple] Stopped. Nothing was changed, and the two reports are still there.")
+        sys.exit(EXIT_ERROR)

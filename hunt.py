@@ -31,7 +31,6 @@ log parsing is pure Python.
 
 import argparse
 import json
-import os
 import sys
 
 import anthropic
@@ -43,7 +42,7 @@ import envelope
 import parsers
 import repeats
 import report as report_mod
-from apiclient import call_with_retry, explain
+from apiclient import call_with_retry, explain, get_key
 from detections import format_for_prompt
 from report import HuntReport
 from tools import loganalysis as la
@@ -163,8 +162,10 @@ TOOLS = [
         "name": "auth_summary",
         "description": (
             "Parse an auth.log/SSH-style file: failed logins by user & source IP, "
-            "successful logins, invalid-user probes, sudo events, new accounts, and "
-            "a flag for any IP that failed repeatedly then succeeded (brute force)."
+            "successful logins, invalid-user probes, new accounts, a flag for any IP that "
+            "failed repeatedly then succeeded (brute force), and how anyone became root or "
+            "tried to: sudo, su, pkexec, doas, group, password and cron changes. Refused "
+            "attempts are listed apart from what ran. Use it on syslog or cron logs too."
         ),
         "input_schema": {
             "type": "object",
@@ -317,12 +318,21 @@ def evidence_message(titles: list) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description="Hunt through a folder of logs, explain what happened, and write a report. Only reads.",
+        epilog="examples:\n  python hunt.py samples                                the practice logs\n  python hunt.py logs/mybox --focus `SSH brute force`   your own, with a hint\n\nOr run ./start for a menu.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--logs", required=True, help="Directory or file of logs to analyze.")
+    parser.add_argument("folder", nargs="?", help="a folder of logs, or one log file")
+    parser.add_argument("--logs", help="the same thing, the older way to write it")
     parser.add_argument("--focus", default="", help="Optional hint, e.g. 'possible SSH brute force'.")
     parser.add_argument("--version", action="version", version=f"ai-hunt-agent {__version__}")
     args = parser.parse_args()
+
+    if args.folder and args.logs and args.folder != args.logs:
+        parser.error("two different folders given; pick one")
+    args.logs = args.logs or args.folder
+    if not args.logs:
+        parser.error("which logs? For example: python hunt.py samples  (or run ./start for a menu)")
 
     # Validate the workspace up front (also catches typos before any API spend).
     try:
@@ -331,9 +341,8 @@ def main():
         print(f"[error] {e}")
         sys.exit(1)
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = get_key()
     if not api_key:
-        print("[error] Set ANTHROPIC_API_KEY in your environment first.")
         sys.exit(1)
 
     client = anthropic.Anthropic(api_key=api_key)
@@ -398,7 +407,8 @@ def main():
             print(f"[hunt] {type(exc).__name__} - retry {attempt} in {delay:.1f}s")
 
         try:
-            response = call_with_retry(_create, on_retry=_note_retry)
+            with console.working("Claude is thinking"):
+                response = call_with_retry(_create, on_retry=_note_retry)
         except KeyboardInterrupt:
             stopped = True
             break
@@ -629,8 +639,8 @@ def main():
             f"could not finalise the report ({type(exc).__name__}: {exc}) - "
             f"the incremental Markdown at {report.path} is still intact"))
     print("\n" + console.agent("hunt", "Done. Reports:"))
+    print(console.finding(f"Read this one: {report.html_path}"))
     print(console.note(str(report.path)))
-    print(console.note(str(report.html_path)))
     for extra in (getattr(report, "json_path", None), getattr(report, "findings_path", None)):
         if extra is not None and extra.exists():
             print(console.note(str(extra)))

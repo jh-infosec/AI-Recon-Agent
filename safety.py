@@ -69,18 +69,36 @@ class NotAuthorizedError(RuntimeError):
     pass
 
 
+def example_entry(host: str) -> str:
+    """An allowlist entry to type in. Shown, never written: see the top of this file."""
+    return (f"authorized_targets:\n  - host: {host}\n    platform: thm\n"
+            f"    note: \"which box, started by me today\"")
+
+
+def load_allowlist() -> dict:
+    """The allowlist for showing to the user. Tools use assert_authorized."""
+    return _load_allowlist()
+
+
 def _load_allowlist():
     if not CONFIG_PATH.exists():
-        example = CONFIG_PATH.parent / "targets.example.yaml"
-        hint = ""
-        if example.exists():
-            hint = f" Copy {example.name} to {CONFIG_PATH.name} and edit it."
-        else:
-            hint = " Run with --init to create one from the template."
-        raise NotAuthorizedError(f"No config found at {CONFIG_PATH}.{hint}")
+        raise NotAuthorizedError(
+            f"There is no list of boxes you may scan yet ({CONFIG_PATH}). Run ./start and choose "
+            f"Setup, or `python agent.py --init` and edit the file.")
 
-    with open(CONFIG_PATH, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    except (yaml.YAMLError, UnicodeDecodeError, OSError) as e:
+        # A traceback until v1.10.0. Nothing is authorized either way.
+        mark = getattr(e, "problem_mark", None)
+        where = f"line {mark.line + 1}" if mark else "the file"
+        why = ("There is a Tab in it. Use spaces." if "\\t" in str(e) else
+               "The spaces at the start of each line have to line up."
+               if mark else str(e).splitlines()[0])
+        raise NotAuthorizedError(
+            f"{CONFIG_PATH} can't be read, so nothing is allowed: {where}. {why} It should look "
+            f"like this:\n\n{example_entry('10.10.11.123')}") from None
     if not isinstance(data, dict):
         raise NotAuthorizedError(
             f"{CONFIG_PATH} is not a mapping. It should hold an `authorized_targets:` list.")
@@ -98,6 +116,8 @@ def _load_allowlist():
     allowlist = {}
     for entry in entries:
         if not isinstance(entry, dict):
+            print(f"[safety] WARNING: skipping {str(entry)[:80]!r} - write it as `- host: ...` with a "
+                  f"`platform:` line under it", file=sys.stderr)
             continue
         host = str(entry.get("host", "")).strip()
         platform = str(entry.get("platform", "")).strip().lower()
@@ -396,9 +416,10 @@ def assert_authorized(host: str) -> dict:
 
     if host not in allowlist:
         raise NotAuthorizedError(
-            f"'{host}' is not in config/targets.yaml. Add it there first, with a "
-            f"platform (htb/thm/homelab) and a note, before the agent will touch it. "
-            f"This is a deliberate speed bump, not a bug - see README.md."
+            f"'{host}' is not in config/targets.yaml, the list of boxes you may scan. If it is "
+            f"yours to scan, open the file with `nano {CONFIG_PATH}` and add it:\n\n"
+            f"{example_entry(host)}\n\nplatform is thm, htb or homelab. You type this yourself on "
+            f"purpose, so nothing is ever scanned by accident."
         )
 
     return allowlist[host]

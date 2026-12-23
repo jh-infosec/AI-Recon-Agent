@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# start: the one command to remember. Sets the project up the first time, then
+# opens the menu. Everything it does can also be done by hand; see README.md.
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" || exit 1
+
+command -v python3 >/dev/null || { echo "Python 3 is missing. On Kali or Ubuntu: sudo apt install python3 python3-venv"; exit 1; }
+
+py=.venv/bin/python
+if ! "$py" -c '' 2>/dev/null; then
+    echo "First run: setting up (about a minute)..."
+    python3 -m venv --clear .venv || {
+        echo; echo "Could not set up. On Kali or Ubuntu run this, then try again:"
+        echo "  sudo apt install python3-venv"; exit 1; }
+fi
+if ! "$py" -c 'import anthropic, yaml, regex' 2>/dev/null; then
+    echo "Installing the Python packages..."
+    "$py" -m pip install -q --disable-pip-version-check -r requirements.txt || {
+        echo; echo "Could not download them. Check that you are online and run ./start again."; exit 1; }
+fi
+exec "$py" menu.py "$@"

@@ -325,7 +325,21 @@ stay that way until a box gives them something to do.
 - `--check`, wordlists found wherever they are, and bubblewrap as a second way
   to contain the SMB share tool. Tested on Ubuntu 22.04, 24.04 and 26.04.
 
+## v1.9.0 - Linux privilege escalation (shipped)
+
+- `foothold.sh` and `privesc.py`: a read-only script you run on a box you have a
+  shell on, and an offline explanation of what it found.
+- The hunt reads sudo, su, account and cron changes, and no longer reports a
+  refused command as one that ran.
+
+## v1.10.0 - one command to start (shipped)
+
+- `./start`: first-time setup and a menu for every part, a timer on long scans,
+  and messages that say what to type next.
+
 ## Next
+
+- auditd logs and Sigma rules for privilege escalation.
 
 - A live run on a Windows domain controller, to confirm v1.8.0 there.
 - More UDP: only SNMP is asked. A real UDP scan needs root for nmap.

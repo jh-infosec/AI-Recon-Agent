@@ -10,6 +10,24 @@ a tool-calling loop (the way Horizon3's NodeZero or Pentera work internally),
 scaled down to something you can read end-to-end, run against your own lab,
 and learn from - not a commercial product.
 
+## Start here
+
+```bash
+git clone https://github.com/jh-infosec/AI-Recon-Agent.git
+cd AI-Recon-Agent
+./start
+```
+
+That's the only command you need. The first time, it sets itself up. Then it
+opens a menu: scan a box, hunt through logs, compare the two, explain a privesc
+check, read your reports, or watch a free demo.
+
+It asks for your API key when a choice needs one, without showing or saving it,
+and asks before anything that costs money. You list the boxes you may scan
+yourself; the menu opens the file and checks it for mistakes.
+
+Everything below is for running the parts by hand, and for how they work.
+
 ## Try it without a lab
 
 ```bash
@@ -166,6 +184,30 @@ helps to know what's in the box:
   and record lookups. A successful AXFR against a misconfigured server is a
   classic, high-value finding.
 
+## On the box: Linux privilege escalation
+
+The agent never logs in to anything. Once you have a shell on a box, this part
+helps you read it. Run from your own machine, nothing is saved on the target:
+
+```bash
+mkdir -p logs
+ssh user@TARGET 'sh -s' < foothold.sh > logs/box.txt
+python privesc.py logs/box.txt
+```
+
+To see it work first: `python privesc.py tests/fixtures/privesc/weak-ubuntu2204.txt`
+
+`foothold.sh` is plain `sh`, only reads, and hides every password it comes
+across. It does leave a trace: asking sudo for your rights is logged.
+`privesc.py` runs offline, needs no API key and costs nothing. Each finding says
+why it matters, how to fix it and what to study, and leaves the how to you.
+
+If sudo wants a password you know, run `sudo -l` yourself and paste the output at
+the end of the file. Anything that couldn't be checked is listed as not checked.
+It skips library and test folders when it looks for passwords and keys.
+Only use it where you're allowed to test, and check the rules before using it in
+an exam.
+
 ## Blue team: threat hunting
 
 The defensive counterpart. Instead of enumerating a target, `hunt.py` points
@@ -188,8 +230,9 @@ Two safety properties, mirroring the recon side's target allowlist:
   can't wander to `/etc/shadow` via `../..` or a planted symlink.
 
 The tools Claude drives: `list_sources`, `read_lines`, `search` (regex),
-`auth_summary` (SSH/auth brute-force, sudo priv-esc, and new-account
-detection, including a "failed many times then succeeded" correlation), and
+`auth_summary` (SSH brute force, including "failed many times then succeeded",
+and how anyone became root or tried to: sudo, su, account, group and cron
+changes, with refused attempts kept apart from what ran), and
 `web_log_summary` (path traversal, SQLi, scanner user-agents, and web-shell
 hits - flagging any probe that returned HTTP 200), and `timeline`, which
 puts every log on one UTC clock so one IP can be followed across them. It
@@ -317,6 +360,9 @@ apiclient.py              - API retry with backoff
 hunt.py                   - BLUE TEAM: threat-hunting loop over logs
 collect.py                - fetches a homelab target's logs for one recon session
 sigmarules.py             - Sigma rules for the lab's detections, checked against its logs
+foothold.sh               - you run it on a box you have a shell on; read-only
+privesc.py                - explains its output: what could lead to root, and why
+start, menu.py            - the menu, and first-time setup
 demo.py                   - replays a recorded lab run; no key, target or network
 purple.py                 - PURPLE: one engagement from both sides, quotes checked
 safety.py                 - recon-side allowlist gate

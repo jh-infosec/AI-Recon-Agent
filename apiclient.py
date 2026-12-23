@@ -15,8 +15,13 @@ on the first, so retrying them wastes the operator's time and hides the real
 problem behind a delay.
 """
 
+import getpass
+import os
 import random
+import sys
 import time
+
+import console
 
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_BASE_DELAY = 1.0     # seconds
@@ -115,9 +120,9 @@ _FRIENDLY = {
     "AuthenticationError": (
         "Your API key was rejected (HTTP 401).",
         [
-            "Check the key is set:  echo \"${ANTHROPIC_API_KEY:0:12}...\"",
-            "If it is empty, export it or source the file that holds it.",
-            "If it is set, the key may have been revoked - create a new one at "
+            "Type it again: ./start, then Setup, or set ANTHROPIC_API_KEY. A missing character is the "
+            "usual cause.",
+            "Or it was revoked: create a new one at "
             "https://console.anthropic.com -> API keys -> Create Key.",
             "Keys are shown once at creation and cannot be retrieved later.",
         ],
@@ -140,6 +145,49 @@ _FRIENDLY = {
 }
 
 
+KEY_VAR = "ANTHROPIC_API_KEY"
+KEY_PAGE = "https://console.anthropic.com -> API keys -> Create Key"
+
+
+def ask_for_key(tries: int = 3) -> str:
+    """
+    Ask for the key without showing it. It goes into this process's environment
+    and nowhere else, so it is gone when the program ends. Returns "" if none.
+    """
+    print(f"\nPaste your API key and press Enter. Nothing will show while you paste. It isn't saved.\n"
+          f"No key yet? {KEY_PAGE}")
+    for _ in range(tries):
+        try:
+            # Pasting from a web page or a chat brings quotes and spaces along.
+            key = "".join(getpass.getpass("API key: ").split()).strip("'\"")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return ""
+        if not key:
+            print(console.note("Nothing pasted, so the key is unchanged."))
+            return ""
+        if key.startswith("sk-ant-") and key.isascii() and len(key) > 30:
+            os.environ[KEY_VAR] = key
+            print(console.finding(f"Key set ({len(key)} characters)."))
+            return key
+        print(console.warn("That doesn't look like a whole key. It starts with sk-ant- and is about 100 "
+                           "characters long. Try again."))
+    return ""
+
+
+def get_key() -> str:
+    """The key from the environment, or asked for when someone is there to answer."""
+    key = os.environ.get(KEY_VAR, "").strip()
+    if key:
+        return key
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        return ask_for_key()
+    print(f"[error] No API key. Set {KEY_VAR} first:\n"
+          f"  read -rs {KEY_VAR} && export {KEY_VAR}\n"
+          f"Paste the key at the blank line and press Enter. Or run ./start, which asks for it.")
+    return ""
+
+
 def explain(exc: Exception) -> str:
     """
     Render a non-retryable API failure as something actionable.
@@ -152,6 +200,9 @@ def explain(exc: Exception) -> str:
     title, hints = _FRIENDLY.get(
         name, (f"The API call failed: {name}.", ["See the message below."])
     )
+    if "credit balance" in str(exc).lower():
+        title, hints = "Your Anthropic account is out of credit.", [
+            "Add some at https://console.anthropic.com -> Billing. $5 covers dozens of scans."]
     lines = [f"\n[error] {title}"]
     lines += [f"        - {h}" for h in hints]
     detail = str(exc).strip()

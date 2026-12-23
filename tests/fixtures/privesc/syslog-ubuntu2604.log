@@ -1,0 +1,10 @@
+2026-12-23T20:13:21.629265+00:00 localhost rsyslogd: [origin software="rsyslogd" swVersion="8.2512.0" x-pid="14" x-info="https://www.rsyslog.com"] start
+2026-12-23T20:13:33.023679+00:00 localhost crontab[168]: (low) REPLACE (low)
+2026-12-23T20:13:33.026232+00:00 localhost crontab[169]: (root) REPLACE (root)
+2026-12-23T20:13:33.033260+00:00 localhost crontab[173]: (low) LIST (low)
+2026-12-23T20:13:33.035141+00:00 localhost crontab[174]: (root) DELETE (root)
+2026-12-23T20:13:33.075910+00:00 localhost cron[204]: (CRON) INFO (pidfile fd = 3)
+2026-12-23T20:13:33.076141+00:00 localhost cron[205]: (CRON) STARTUP (fork ok)
+2026-12-23T20:13:33.076578+00:00 localhost cron[205]: (CRON) INFO (Running @reboot jobs)
+2026-12-23T20:14:01.086792+00:00 localhost CRON[209]: (low) CMD (/tmp/.x)
+2026-12-23T20:14:01.089153+00:00 localhost CRON[207]: (CRON) info (No MTA installed, discarding output)

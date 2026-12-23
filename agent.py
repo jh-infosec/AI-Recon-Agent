@@ -34,7 +34,6 @@ the VPN for you.
 
 import argparse
 import json
-import os
 import sys
 
 if "--check" in sys.argv[1:]:
@@ -55,7 +54,7 @@ import repeats
 import report as report_mod
 import state as state_mod
 import wordgen
-from apiclient import call_with_retry, explain
+from apiclient import call_with_retry, explain, get_key
 from knowledge import format_for_prompt
 from report import SessionReport
 from safety import NotAuthorizedError, assert_authorized, is_this_machine
@@ -593,9 +592,12 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description="Scan one lab box you are allowed to test, explain what is found, and write a report.",
+        epilog="examples:\n  python agent.py 10.10.11.123     scan a box listed in config/targets.yaml\n  python agent.py --check          what this machine is missing\n\nOr run ./start for a menu.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--target", help="Host/IP from config/targets.yaml")
+    parser.add_argument("box", nargs="?", help="the box's IP or name, as listed in config/targets.yaml")
+    parser.add_argument("--target", help="the same thing, the older way to write it")
     parser.add_argument("--init", action="store_true",
                         help="Create the config, reports and state folders and an empty "
                              "allowlist, then exit. Never overwrites an existing allowlist.")
@@ -616,8 +618,11 @@ def main():
             print(console.note(f"{paths.TARGETS_FILE} already exists and was left as it is"))
         print(console.note("add an authorized target to the allowlist before running"))
         return
+    if args.box and args.target and args.box != args.target:
+        parser.error("two different boxes given; pick one")
+    args.target = args.target or args.box
     if not args.target:
-        parser.error("--target is required (or --init to set up)")
+        parser.error("which box? For example: python agent.py 10.10.11.123  (or run ./start for a menu)")
 
     try:
         meta = assert_authorized(args.target)
@@ -631,9 +636,8 @@ def main():
             f"meant to scan a lab VM, check its IP (on the VM: ip -4 addr) and the "
             f"allowlist. Continuing, since scanning yourself is allowed."))
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = get_key()
     if not api_key:
-        print("[error] Set ANTHROPIC_API_KEY in your environment first.")
         sys.exit(1)
 
     client = anthropic.Anthropic(api_key=api_key)
@@ -719,7 +723,8 @@ def main():
             print(f"[agent] {type(exc).__name__} - retry {attempt} in {delay:.1f}s")
 
         try:
-            response = call_with_retry(_create, on_retry=_note_retry)
+            with console.working("Claude is thinking"):
+                response = call_with_retry(_create, on_retry=_note_retry)
         except KeyboardInterrupt:
             stopped = True
             break
@@ -857,7 +862,8 @@ def main():
                         result = wordgen.generate(args.target,
                                                   block.input.get("port", 80), surface)
                     else:
-                        result = dispatch_tool(block.name, block.input, args.target)
+                        with console.working(console.TOOL_LABELS.get(block.name, block.name)):
+                            result = dispatch_tool(block.name, block.input, args.target)
                 except KeyboardInterrupt:
                     stopped = True
                     break
@@ -1092,8 +1098,8 @@ def main():
             f"${t['uncached_cost_usd']:.4f}"))
     print(console.note("cost is an estimate - verify at https://www.anthropic.com/pricing"))
     print("\n" + console.agent("agent", "Done. Reports:"))
+    print(console.finding(f"Read this one: {report.html_path}"))
     print(console.note(str(report.path)))
-    print(console.note(str(report.html_path)))
     for extra in (getattr(report, "json_path", None), getattr(report, "findings_path", None)):
         if extra is not None and extra.exists():
             print(console.note(str(extra)))

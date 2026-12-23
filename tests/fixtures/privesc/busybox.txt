@@ -1,0 +1,64 @@
+FOOTHOLD|1|2026-12-23T20:29:07Z
+BEGIN|system
+ID|uid=1000(low) gid=1000(low) groups=1000(low)
+HOST|vm
+KERNEL|Linux 6.18.44-fc-v5705 #1 SMP PREEMPT_DYNAMIC @0 x86_64
+OS|ID=alpine
+OS|PRETTY_NAME="Busybox like Alpine"
+MOUNT|/|ext4|rw,relatime,discard,nobarrier,no_prefetch_block_bitmaps,resv_strict,resuid=65534,resgid=65534
+MOUNT|/proc|proc|rw,relatime
+MOUNT|/run|tmpfs|rw,relatime,mode=755
+MOUNT|/dev|devtmpfs|rw,relatime,size=4097248k,nr_inodes=1024312,mode=755
+MOUNT|/dev/shm|tmpfs|rw,relatime,size=8216080k
+MOUNT|/dev/shm|tmpfs|rw,relatime,size=8216080k
+MOUNT|/dev/pts|devpts|rw,relatime,mode=600,ptmxmode=000
+MOUNT|/dev/pts|devpts|rw,relatime,mode=600,ptmxmode=000
+DONE|system
+BEGIN|accounts
+USER|root|0|0|x|/root|/bin/sh
+USER|low|1000|1000|x|/home/low|/bin/sh
+DONE|accounts
+BEGIN|sudo
+SUDOSTATE|not installed
+DONE|sudo
+BEGIN|suid
+SUID|4755|root|root|/opt/vi
+CAPSTATE|getcap is not installed
+DONE|suid
+BEGIN|suidstrings
+DONE|suidstrings
+BEGIN|cron
+CRON|/var/spool/cron/crontabs/root|* * * * * /opt/j.sh
+WRITE|cron|file|root|/opt/j.sh
+DONE|cron
+BEGIN|systemd
+DONE|systemd
+BEGIN|files
+WRITE|system|file|root|/etc/shadow
+READ|/etc/shadow
+PATHDIR|/usr/sbin
+PATHDIR|/usr/bin
+PATHDIR|/sbin
+PATHDIR|/bin
+DONE|files
+BEGIN|writable
+WRITABLE|666|root|root|/etc/shadow
+WRITABLE|777|root|root|/opt/j.sh
+DONE|writable
+BEGIN|processes
+PROC|PID   USER     COMMAND
+PROC|    1 low      sh -s
+PROC|   39 low      timeout 120 find / ( -path /proc -o -path /sys ) -prune -o -type f ( -perm -4000 -o -perm -2000 ) -exec stat -c %a|%U|%G|%n {} +
+PROC|  207 low      timeout 90 find / ( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp ) -prune -o ! -user 1000 ( -type f -o -type d ! -perm -1000 ) -perm -0002 -exec stat -c %a|%U|%G|%n {} +
+PROC|  210 low      {ps} sh -s
+PROC|  211 low      sh -s
+PROC|  212 low      sh -s
+DONE|processes
+BEGIN|shares
+DONE|shares
+BEGIN|secrets
+SECRETFILE|password hashes|/etc/shadow
+SECRET|/opt/b.conf:1:db_password=[hidden, 12 characters]
+SECRET|/opt/a.conf:1:db_password=[hidden, 8 characters]
+DONE|secrets
+END|1

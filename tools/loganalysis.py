@@ -455,7 +455,180 @@ _RE_ACCEPTED = re.compile(r"^Accepted (?P<method>\S+) for (?P<user>\S+)" + _SSH_
 _RE_SUDO = re.compile(r"^(?P<user>\S+)\s*:.*?COMMAND=(?P<cmd>.+)$")
 _RE_NEWUSER = re.compile(r"^new user: name=(?P<user>[^,]+)")
 _SSHD = {"sshd", "sshd-session"}
-_AUTH_PROGS = _SSHD | {"sudo", "su", "useradd", "adduser", "login", "systemd-logind", "CRON"}
+_AUTH_PROGS = _SSHD | {
+    "sudo", "su", "useradd", "adduser", "login", "systemd-logind", "CRON", "cron", "crond",
+    "crontab", "usermod", "userdel", "gpasswd", "groupadd", "groupmems", "passwd", "chpasswd",
+    "chsh", "chage", "pkexec", "polkitd", "doas", "unix_chkpwd",
+}
+
+# Privilege changes (v1.9.0). The formats are from real sudo, sudo-rs, su,
+# shadow and cron on Ubuntu 22.04 and 26.04; pkexec and doas are from their source.
+_RE_SUDO_FIELD = re.compile(r"^(TTY|PWD|CWD|USER|GROUP|CHROOT|TSID|ENV|COMMAND)=")
+_RE_SU = re.compile(r"^\(to (?P<to>.+)\) (?P<by>\S+) on \S+$")
+_RE_SU_FAILED = re.compile(r"^FAILED SU \(to (?P<to>.+)\) (?P<by>\S+) on \S+$")
+_RE_SU_OLD = re.compile(r"^(?P<ok>Successful|FAILED) su for (?P<to>\S+) by (?P<by>\S+)$")
+_RE_SU_PAM = re.compile(r"^pam_unix\(su(?:-l)?:session\): session opened for user (?P<to>[^\s(]+)"
+                        r"(?:\(uid=\d+\))? by (?P<by>[^\s(]*)\(uid=(?P<uid>\d+)\)$")
+_RE_PAM_FAIL = re.compile(r"^pam_unix\((?P<svc>sudo|polkit-1|doas):auth\): authentication failure;"
+                          r".*? ruser=(?P<by>\S*)")
+_RE_NEWUID = re.compile(r"^new user: name=(?P<user>[^,]+), UID=0,")
+_RE_TO_UID0 = re.compile(r"^change user '(?P<user>.+)' UID from '\d+' to '0'$")
+_RE_GROUP_ADD = re.compile(r"^add '(?P<user>.+)' to group '(?P<group>[^']+)'$"
+                           r"|^user (?P<user2>\S+) added by \S+ to group (?P<group2>\S+)$")
+_RE_SHELL = re.compile(r"^change user '(?P<user>.+)' shell from '(?P<old>[^']*)' to '(?P<new>[^']*)'$"
+                       r"|^changed user '(?P<user2>.+)' shell to '(?P<new2>[^']*)'$")
+_RE_PASSWORD = re.compile(r"password changed for (?P<user>\S+)$")
+_RE_DELETED = re.compile(r"^delete user '(?P<user>.+)'$")
+_RE_CRONTAB = re.compile(r"^\((?P<by>[^)]+)\) (?P<what>REPLACE|DELETE) \((?P<user>[^)]+)\)$")
+_RE_CRON_CMD = re.compile(r"^\((?P<user>[^)]+)\) CMD \((?P<cmd>.*)\)$")
+_RE_PKEXEC = re.compile(r"^(?P<by>[^:\s]+): (?P<what>Executing command|Error executing command as another "
+                        r"user: [^\[]+?) \[USER=(?P<user>[^\]]+)\].*?\[COMMAND=(?P<cmd>.*)\]$")
+_RE_DOAS = re.compile(r"^(?P<by>\S+) ran command (?P<cmd>.+) as (?P<user>\S+) from .+$"
+                      r"|^command not permitted for (?P<by2>\S+): (?P<cmd2>.+)$|^failed auth for (?P<by3>\S+)$")
+_RE_ODD_PLACE = re.compile(r"(^|[\s'\"=;|&(])(/tmp/|/var/tmp/|/dev/shm/)|/\.[^./\s][^\s/]*")
+_ROOT_GROUPS = {"root", "sudo", "wheel", "admin", "docker", "lxd", "incus-admin", "libvirt", "disk",
+                "shadow", "kmem", "staff"}
+_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "fish", "ash", "csh", "tcsh", "su", "busybox"}
+
+
+class _Privilege:
+    """What a log says about people becoming root, or arranging to."""
+
+    def __init__(self):
+        self.alerts: dict = {}          # text -> times, the part worth reading first
+        self.ran: dict = {}
+        self.refused: dict = {}
+        self.changes: dict = {}
+        self.jobs: Counter = Counter()
+        self.su_pam: dict = {}
+        self.su_seen = self.sudo_rs = False
+        self.sudo_ran = self.sudo_sessions = 0
+        self.sudo_told: set = set()     # users sudo itself reported a wrong password for
+        self.pam_fail: Counter = Counter()
+
+    @staticmethod
+    def _note(where: dict, text: str, times: int = 1) -> None:
+        if text in where or len(where) < MAX_KEPT:
+            where[text] = where.get(text, 0) + times
+
+    def _sudo(self, msg: str, times: int) -> None:
+        if msg.startswith("pam_unix(sudo:session): session opened"):
+            self.sudo_sessions += times
+        m = _RE_SUDO.match(msg)
+        if not m:
+            return
+        user, cmd = _shown_user(m.group("user")), m.group("cmd").strip()[:200]
+        if re.match(r"\S+ :  (TTY|PWD)=", msg):
+            self.sudo_rs = True
+        if msg.count("COMMAND=") > 1:
+            cmd += "  [this line has more than one COMMAND=, so read it with read_lines]"
+        first = msg.split(" : ", 1)[-1].split(" ; ", 1)[0].strip()
+        target = re.search(r"; USER=(\S+) ;", msg)
+        if not _RE_SUDO_FIELD.match(first):
+            # Until v1.9.0 these were listed as commands that ran.
+            self._note(self.refused, f"{user}, sudo {cmd}: {first[:80]}", times)
+            if "incorrect password" in first:
+                self.sudo_told.add(m.group("user"))
+            if re.search(r"NOT (in sudoers|authorized)|command not allowed", first):
+                self._note(self.alerts, f"sudo refused {user}: {first[:80]} ({cmd})", times)
+            return
+        if cmd in ("list", "validate"):
+            self._note(self.ran, f"{user} ran sudo -{cmd[0]} (looked up their own rights)", times)
+            return
+        self.sudo_ran += times
+        as_user = target.group(1) if target else "root"
+        self._note(self.ran, f"{user} ran {cmd}" + ("" if as_user == "root" else f" as {as_user[:40]}"), times)
+        words = cmd.split()
+        if as_user == "root" and words and words[0].rsplit("/", 1)[-1] in _SHELLS and m.group("user") != "root":
+            self._note(self.alerts, f"root shell through sudo: {user} ran {cmd}", times)
+        if as_user == "root" and _RE_ODD_PLACE.search(cmd):
+            self._note(self.alerts, f"root ran something from a temporary or hidden place: {user} ran {cmd}", times)
+
+    def read(self, prog: str, msg: str, times: int = 1) -> None:
+        def who(m, name):
+            return _shown_user(next((v for k, v in m.groupdict().items()
+                                     if v is not None and k.rstrip("23") == name), "") or "?")
+        if m := _RE_PAM_FAIL.match(msg):
+            self.pam_fail[(m.group("svc"), m.group("by"))] += times
+        if prog == "sudo":
+            self._sudo(msg, times)
+        elif prog in ("su", "su-l"):
+            if m := _RE_SU.match(msg):
+                self.su_seen = True
+                if m.group("by") != "root":
+                    self._note(self.alerts if m.group("to") == "root" else self.ran,
+                               f"{who(m, 'by')} became {who(m, 'to')} with su", times)
+            elif m := _RE_SU_FAILED.match(msg):
+                self._note(self.refused, f"{who(m, 'by')}, su to {who(m, 'to')}: failed", times)
+            elif m := _RE_SU_OLD.match(msg):
+                self.su_seen = True
+                if m.group("ok") == "FAILED":
+                    self._note(self.refused, f"{who(m, 'by')}, su to {who(m, 'to')}: failed", times)
+                elif m.group("by") != "root":
+                    self._note(self.alerts if m.group("to") == "root" else self.ran,
+                               f"{who(m, 'by')} became {who(m, 'to')} with su", times)
+            elif (m := _RE_SU_PAM.match(msg)) and m.group("uid") != "0":
+                self._note(self.su_pam, f"{m.group('by') or 'uid ' + m.group('uid')} became {m.group('to')} with su", times)
+        elif prog in ("useradd", "adduser", "usermod", "gpasswd", "groupmems", "chsh", "passwd",
+                      "chpasswd", "userdel"):
+            if m := _RE_NEWUID.match(msg) or _RE_TO_UID0.match(msg):
+                self._note(self.alerts, f"account with root's number (uid 0): {who(m, 'user')}, by {prog}", times)
+            elif m := _RE_GROUP_ADD.match(msg):
+                text = f"{who(m, 'user')} added to group {who(m, 'group')}"
+                self._note(self.alerts if (m.group("group") or m.group("group2")) in _ROOT_GROUPS
+                           else self.changes, text, times)
+            elif m := _RE_SHELL.match(msg):
+                self._note(self.changes, f"{who(m, 'user')} now has the shell {who(m, 'new')}"
+                           + (f" (was {m.group('old')[:60]})" if m.group("old") else ""), times)
+            elif m := _RE_PASSWORD.search(msg):
+                self._note(self.alerts if m.group("user") == "root" else self.changes,
+                           f"password changed for {who(m, 'user')}", times)
+            elif m := _RE_DELETED.match(msg):
+                self._note(self.changes, f"account removed: {who(m, 'user')}", times)
+        elif prog == "crontab" and (m := _RE_CRONTAB.match(msg)):
+            self._note(self.changes, f"{who(m, 'by')} {'changed' if m.group('what') == 'REPLACE' else 'deleted'}"
+                       f" the crontab of {who(m, 'user')}", times)
+        elif prog in ("CRON", "cron", "crond", "CROND") and (m := _RE_CRON_CMD.match(msg)):
+            text = f"{who(m, 'user')}: {m.group('cmd').strip()[:200]}"
+            if text in self.jobs or len(self.jobs) < MAX_KEPT:
+                self.jobs[text] += times
+            if _RE_ODD_PLACE.search(m.group("cmd")):
+                self._note(self.alerts, f"cron runs something from a temporary or hidden place: {text}", times)
+        elif prog == "pkexec" and (m := _RE_PKEXEC.match(msg)):
+            text = f"{who(m, 'by')}, pkexec {m.group('cmd')[:200]}"
+            if m.group("what").startswith("Error"):
+                self._note(self.refused, text + ": " + m.group("what").rsplit(": ", 1)[-1][:60], times)
+            else:
+                self._note(self.ran, text + f" as {who(m, 'user')}", times)
+        elif prog == "doas" and (m := _RE_DOAS.match(msg)):
+            if m.group("cmd"):
+                self._note(self.ran, f"{who(m, 'by')} ran {m.group('cmd')[:200]} as {who(m, 'user')} with doas", times)
+            else:
+                self._note(self.refused, f"{who(m, 'by')}, doas {(m.group('cmd2') or 'wrong password')[:200]}", times)
+
+    def lines(self) -> list:
+        def block(title, items):
+            shown = [f"  {t}" + (f" ({n} times)" if n > 1 else "") for t, n in items[:40]]
+            more = [f"  and {len(items) - 40} more kinds"] if len(items) > 40 else []
+            return [title, *shown, *more] if items else []
+        if not self.su_seen:
+            for t, n in self.su_pam.items():
+                self._note(self.alerts if t.endswith("became root with su") else self.ran, t, n)
+        for (svc, by), n in self.pam_fail.items():
+            if by not in self.sudo_told:
+                self._note(self.refused, f"{_shown_user(by or '?')}, wrong password at {svc}", n)
+        out = block("!! PRIVILEGE CHANGES TO READ FIRST:", list(self.alerts.items()))
+        out += block("Privilege escalation (sudo) events:", list(self.ran.items()))
+        out += block("Tried and refused (sudo, su, pkexec, doas). None of these ran:", list(self.refused.items()))
+        out += block("Account, password and crontab changes:", list(self.changes.items()))
+        out += block("Commands started by cron:", self.jobs.most_common())
+        if self.sudo_rs:
+            out.append("Note: this sudo is sudo-rs (Ubuntu 26.04 and later), which does not log a refused "
+                       "command. None listed is not proof that none was tried.")
+        if self.sudo_sessions and self.sudo_ran > self.sudo_sessions:
+            out.append(f"Note: {self.sudo_ran - self.sudo_sessions} sudo command line(s) have no session line to "
+                       "go with them. Any local user can write such a line with `logger`, so check them.")
+        return out
 
 
 def _message(line: str) -> tuple:
@@ -507,7 +680,9 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     """
     Parse an OpenSSH/auth.log-style file and summarise the authentication
     story: failed attempts (by user and source IP), successful logins,
-    invalid-user probes, sudo usage, and new-account creation. Crucially it
+    invalid-user probes, new accounts, and every way of becoming root that the
+    log records: sudo, su, pkexec, doas, group, password and cron changes, with
+    what was refused kept apart from what ran. Crucially it
     flags any source IP that FAILED repeatedly and then SUCCEEDED - the
     signature of a brute force that worked.
     """
@@ -518,7 +693,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     failed_by_user: Counter = Counter()
     invalid_users: set[str] = set()
     accepted: list[tuple[str, str, str]] = []   # (method, user, ip)
-    sudo_events: list[str] = []
+    privilege = _Privilege()
     new_users: list[str] = []
 
     # Ordered per-source event log, so the brute-force correlation can require
@@ -556,10 +731,9 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             if len(accepted) < MAX_KEPT:
                 accepted.append((m.group("method"), m.group("user"), ip))
             events_by_ip.setdefault(ip, []).append((key, "success", times))
-        elif prog == "sudo" and (m := _RE_SUDO.match(msg)):
-            if len(sudo_events) < MAX_KEPT:
-                sudo_events.append(f"{m.group('user')} ran {m.group('cmd').strip()[:200]}")
-        elif prog in ("useradd", "adduser") and (m := _RE_NEWUSER.match(msg)):
+        elif prog:
+            privilege.read(prog, msg, times)
+        if prog in ("useradd", "adduser") and (m := _RE_NEWUSER.match(msg)):
             if len(new_users) < MAX_KEPT:
                 new_users.append(m.group("user").strip())
 
@@ -610,10 +784,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         )
         for ip, n in brute_then_success:
             lines.append(f"  {ip}: {n} failures preceded its first successful login")
-    if sudo_events:
-        lines.append("Privilege escalation (sudo) events:")
-        for s in sudo_events:
-            lines.append(f"  {s}")
+    lines += privilege.lines()
     if new_users:
         lines.append(f"New accounts created: {', '.join(new_users)}")
 

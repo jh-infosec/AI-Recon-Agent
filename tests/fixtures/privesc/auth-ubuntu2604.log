@@ -1,0 +1,122 @@
+2026-12-23T20:13:22.655475+00:00 localhost chpasswd[19]: pam_unix(chpasswd:chauthtok): password changed for low
+2026-12-23T20:13:22.677692+00:00 localhost chpasswd[25]: pam_unix(chpasswd:chauthtok): password changed for bob
+2026-12-23T20:13:22.682866+00:00 localhost useradd[30]: new group: name=carol, GID=1002
+2026-12-23T20:13:22.682925+00:00 localhost useradd[30]: new user: name=carol, UID=1002, GID=1002, home=/home/carol, shell=/bin/bash, from=none
+2026-12-23T20:13:22.711706+00:00 localhost chpasswd[36]: pam_unix(chpasswd:chauthtok): password changed for carol
+2026-12-23T20:13:22.719739+00:00 localhost su[42]: (to low) root on none
+2026-12-23T20:13:22.719875+00:00 localhost su[42]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:22.720064+00:00 localhost su[42]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:22.755117+00:00 localhost unix_chkpwd[47]: password check failed for user (low)
+2026-12-23T20:13:22.755348+00:00 localhost sudo: pam_unix(sudo:auth): authentication failure; logname= uid=1000 euid=0 tty= ruser=low rhost=  user=low
+2026-12-23T20:13:25.070533+00:00 localhost unix_chkpwd[48]: password check failed for user (low)
+2026-12-23T20:13:27.406478+00:00 localhost unix_chkpwd[49]: password check failed for user (low)
+2026-12-23T20:13:28.920758+00:00 localhost su[42]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:28.925740+00:00 localhost su[50]: (to low) root on none
+2026-12-23T20:13:28.925838+00:00 localhost su[50]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:28.926142+00:00 localhost su[50]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:28.930571+00:00 localhost su[50]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:28.935313+00:00 localhost su[55]: (to low) root on none
+2026-12-23T20:13:28.935402+00:00 localhost su[55]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:28.935525+00:00 localhost su[55]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:28.978313+00:00 localhost sudo: pam_env(sudo:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:28.978490+00:00 localhost sudo: pam_unix(sudo:session): session opened for user root(uid=0) by (uid=1000)
+2026-12-23T20:13:28.978604+00:00 localhost sudo: low :  PWD=/tmp ; USER=root ; COMMAND=/usr/bin/id 
+2026-12-23T20:13:28.982157+00:00 localhost sudo: pam_unix(sudo:session): session closed for user root
+2026-12-23T20:13:28.982770+00:00 localhost su[55]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:28.987426+00:00 localhost su[63]: (to low) root on none
+2026-12-23T20:13:28.987529+00:00 localhost su[63]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:28.987635+00:00 localhost su[63]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:28.992540+00:00 localhost su[63]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:28.997642+00:00 localhost su[67]: (to carol) root on none
+2026-12-23T20:13:28.997847+00:00 localhost su[67]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:28.998101+00:00 localhost su[67]: pam_unix(su:session): session opened for user carol(uid=1002) by (uid=0)
+2026-12-23T20:13:29.002072+00:00 localhost su[67]: pam_unix(su:session): session closed for user carol
+2026-12-23T20:13:29.006946+00:00 localhost su[72]: (to low) root on none
+2026-12-23T20:13:29.007068+00:00 localhost su[72]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:29.007193+00:00 localhost su[72]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:29.014930+00:00 localhost unix_chkpwd[78]: password check failed for user (root)
+2026-12-23T20:13:29.015131+00:00 localhost su: pam_unix(su:auth): authentication failure; logname= uid=1000 euid=0 tty= ruser=low rhost=  user=root
+2026-12-23T20:13:31.612137+00:00 localhost su[76]: FAILED SU (to root) low on none
+2026-12-23T20:13:32.613402+00:00 localhost su[72]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:32.618657+00:00 localhost su[79]: (to low) root on none
+2026-12-23T20:13:32.618773+00:00 localhost su[79]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.618924+00:00 localhost su[79]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:32.701445+00:00 localhost su[83]: (to bob) low on none
+2026-12-23T20:13:32.701566+00:00 localhost su[83]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.701711+00:00 localhost su[83]: pam_unix(su:session): session opened for user bob(uid=1001) by (uid=1000)
+2026-12-23T20:13:32.706517+00:00 localhost su[83]: pam_unix(su:session): session closed for user bob
+2026-12-23T20:13:32.707171+00:00 localhost su[79]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:32.711742+00:00 localhost su[88]: (to bob) root on none
+2026-12-23T20:13:32.711841+00:00 localhost su[88]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.711964+00:00 localhost su[88]: pam_unix(su:session): session opened for user bob(uid=1001) by (uid=0)
+2026-12-23T20:13:32.746738+00:00 localhost sudo: pam_env(sudo:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.746813+00:00 localhost sudo: pam_unix(sudo:session): session opened for user root(uid=0) by (uid=1001)
+2026-12-23T20:13:32.746870+00:00 localhost sudo: bob :  PWD=/ ; USER=root ; COMMAND=/usr/bin/bash -c id
+2026-12-23T20:13:32.751209+00:00 localhost sudo: pam_unix(sudo:session): session closed for user root
+2026-12-23T20:13:32.751784+00:00 localhost su[88]: pam_unix(su:session): session closed for user bob
+2026-12-23T20:13:32.756560+00:00 localhost su[96]: (to bob) root on none
+2026-12-23T20:13:32.756672+00:00 localhost su[96]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.756816+00:00 localhost su[96]: pam_unix(su:session): session opened for user bob(uid=1001) by (uid=0)
+2026-12-23T20:13:32.798431+00:00 localhost sudo: pam_env(sudo:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.798514+00:00 localhost sudo: pam_unix(sudo:session): session opened for user root(uid=0) by (uid=1001)
+2026-12-23T20:13:32.798590+00:00 localhost sudo: bob :  PWD=/ ; USER=root ; COMMAND=/usr/bin/su -c id
+2026-12-23T20:13:32.803283+00:00 localhost su[103]: (to root) root on none
+2026-12-23T20:13:32.803398+00:00 localhost su[103]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.803503+00:00 localhost su[103]: pam_unix(su:session): session opened for user root(uid=0) by (uid=0)
+2026-12-23T20:13:32.809220+00:00 localhost su[103]: pam_unix(su:session): session closed for user root
+2026-12-23T20:13:32.809659+00:00 localhost sudo: pam_unix(sudo:session): session closed for user root
+2026-12-23T20:13:32.810321+00:00 localhost su[96]: pam_unix(su:session): session closed for user bob
+2026-12-23T20:13:32.815351+00:00 localhost useradd[106]: new user: name=sysd, UID=0, GID=0, home=/home/sysd, shell=/bin/bash, from=none
+2026-12-23T20:13:32.823183+00:00 localhost usermod[111]: add 'low' to group 'sudo'
+2026-12-23T20:13:32.823213+00:00 localhost usermod[111]: add 'low' to shadow group 'sudo'
+2026-12-23T20:13:32.833357+00:00 localhost gpasswd[116]: user carol added by root to group adm
+2026-12-23T20:13:32.838986+00:00 localhost groupadd[121]: group added to /etc/group: name=docker, GID=1003
+2026-12-23T20:13:32.839583+00:00 localhost groupadd[121]: group added to /etc/gshadow: name=docker
+2026-12-23T20:13:32.840169+00:00 localhost groupadd[121]: new group: name=docker, GID=1003
+2026-12-23T20:13:32.843928+00:00 localhost usermod[125]: add 'carol' to group 'disk'
+2026-12-23T20:13:32.843966+00:00 localhost usermod[125]: add 'carol' to group 'docker'
+2026-12-23T20:13:32.843976+00:00 localhost usermod[125]: add 'carol' to shadow group 'disk'
+2026-12-23T20:13:32.843986+00:00 localhost usermod[125]: add 'carol' to shadow group 'docker'
+2026-12-23T20:13:32.870471+00:00 localhost chpasswd[131]: pam_unix(chpasswd:chauthtok): password changed for root
+2026-12-23T20:13:32.875978+00:00 localhost su[138]: (to bob) root on none
+2026-12-23T20:13:32.876126+00:00 localhost su[138]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:32.876299+00:00 localhost su[138]: pam_unix(su:session): session opened for user bob(uid=1001) by (uid=0)
+2026-12-23T20:13:32.992745+00:00 localhost passwd[141]: pam_unix(passwd:chauthtok): password changed for bob
+2026-12-23T20:13:32.993669+00:00 localhost su[138]: pam_unix(su:session): session closed for user bob
+2026-12-23T20:13:32.997677+00:00 localhost usermod[147]: change user 'daemon' shell from '/usr/sbin/nologin' to '/bin/bash'
+2026-12-23T20:13:33.005124+00:00 localhost chsh[152]: changed user 'games' shell to '/bin/bash'
+2026-12-23T20:13:33.011732+00:00 localhost chfn[157]: changed user 'low' information
+2026-12-23T20:13:33.015747+00:00 localhost chage[162]: changed password expiry for low
+2026-12-23T20:13:33.019884+00:00 localhost su[165]: (to low) root on none
+2026-12-23T20:13:33.020000+00:00 localhost su[165]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:33.020166+00:00 localhost su[165]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:33.023961+00:00 localhost su[165]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:33.030435+00:00 localhost su[170]: (to low) root on none
+2026-12-23T20:13:33.030521+00:00 localhost su[170]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:33.030617+00:00 localhost su[170]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:33.033546+00:00 localhost su[170]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:33.039447+00:00 localhost su[175]: (to low) root on none
+2026-12-23T20:13:33.039550+00:00 localhost su[175]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:33.039660+00:00 localhost su[175]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:33.045945+00:00 localhost su[175]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:33.050663+00:00 localhost su[181]: (to low) root on none
+2026-12-23T20:13:33.050767+00:00 localhost su[181]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:13:33.050906+00:00 localhost su[181]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:13:33.056288+00:00 localhost su[181]: pam_unix(su:session): session closed for user low
+2026-12-23T20:13:33.064713+00:00 localhost usermod[192]: change user 'carol' UID from '1002' to '0'
+2026-12-23T20:13:33.072196+00:00 localhost groupadd[198]: group added to /etc/group: name=evil, GID=1004
+2026-12-23T20:13:33.072902+00:00 localhost groupadd[198]: group added to /etc/gshadow: name=evil
+2026-12-23T20:13:33.073397+00:00 localhost groupadd[198]: new group: name=evil, GID=1004
+2026-12-23T20:14:01.086166+00:00 localhost CRON[207]: pam_env(cron:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:14:01.086315+00:00 localhost CRON[207]: pam_unix(cron:session): session opened for user low(uid=1000) by low(uid=0)
+2026-12-23T20:14:01.089252+00:00 localhost CRON[207]: pam_unix(cron:session): session closed for user low
+2026-12-23T20:14:35.083706+00:00 localhost sshd: Accepted password for low from 10.0.0.9 port 1 ssh2
+2026-12-23T20:14:35.096892+00:00 localhost su[212]: (to low) root on none
+2026-12-23T20:14:35.097157+00:00 localhost su[212]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:14:35.097462+00:00 localhost su[212]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:14:35.102767+00:00 localhost sudo:     root : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/forged
+2026-12-23T20:14:35.103174+00:00 localhost su[212]: pam_unix(su:session): session closed for user low
+2026-12-23T20:14:35.109639+00:00 localhost su[216]: (to low) root on none
+2026-12-23T20:14:35.109771+00:00 localhost su[216]: pam_env(su:session): Unable to open env file: /etc/default/locale
+2026-12-23T20:14:35.109949+00:00 localhost su[216]: pam_unix(su:session): session opened for user low(uid=1000) by (uid=0)
+2026-12-23T20:14:35.121424+00:00 localhost su[216]: pam_unix(su:session): session closed for user low

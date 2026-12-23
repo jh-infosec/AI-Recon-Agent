@@ -1,0 +1,535 @@
+FOOTHOLD|1|2026-12-23T20:29:06Z
+BEGIN|system
+ID|uid=1000(low) gid=1000(low) groups=1000(low),4(adm),42(shadow)
+HOST|vm
+KERNEL|Linux 6.18.44-fc-v5705 #1 SMP PREEMPT_DYNAMIC @0 x86_64
+OS|PRETTY_NAME="Ubuntu 22.04 LTS"
+OS|VERSION_ID="22.04"
+OS|ID=ubuntu
+VERSION|Sudo version 1.9.9
+VERSION|pkexec version 0.105
+PACKAGE|libc6 2.35-0ubuntu3
+PACKAGE|pkexec 0.105-33
+PACKAGE|policykit-1 
+PACKAGE|polkitd 0.105-33
+PACKAGE|sudo 1.9.9-1ubuntu2
+MOUNT|/|ext4|rw,relatime,discard,nobarrier,no_prefetch_block_bitmaps,resv_strict,resuid=65534,resgid=65534
+MOUNT|/proc|proc|rw,relatime
+MOUNT|/run|tmpfs|rw,relatime,mode=755
+MOUNT|/dev|devtmpfs|rw,relatime,size=4097248k,nr_inodes=1024312,mode=755
+MOUNT|/dev/shm|tmpfs|rw,relatime,size=8216080k
+MOUNT|/dev/shm|tmpfs|rw,relatime,size=8216080k
+MOUNT|/dev/pts|devpts|rw,relatime,mode=600,ptmxmode=000
+MOUNT|/dev/pts|devpts|rw,relatime,mode=600,ptmxmode=000
+MOUNT|/mnt/usb|tmpfs|rw,nosuid,relatime
+DONE|system
+BEGIN|accounts
+USER|root|0|0|x|/root|/bin/bash
+USER|daemon|1|1|x|/usr/sbin|/usr/sbin/nologin
+USER|bin|2|2|x|/bin|/usr/sbin/nologin
+USER|sys|3|3|x|/dev|/usr/sbin/nologin
+USER|sync|4|65534|x|/bin|/bin/sync
+USER|games|5|60|x|/usr/games|/usr/sbin/nologin
+USER|man|6|12|x|/var/cache/man|/usr/sbin/nologin
+USER|lp|7|7|x|/var/spool/lpd|/usr/sbin/nologin
+USER|mail|8|8|x|/var/mail|/usr/sbin/nologin
+USER|news|9|9|x|/var/spool/news|/usr/sbin/nologin
+USER|uucp|10|10|x|/var/spool/uucp|/usr/sbin/nologin
+USER|proxy|13|13|x|/bin|/usr/sbin/nologin
+USER|www-data|33|33|x|/var/www|/usr/sbin/nologin
+USER|backup|34|34|x|/var/backups|/usr/sbin/nologin
+USER|list|38|38|x|/var/list|/usr/sbin/nologin
+USER|irc|39|39|x|/run/ircd|/usr/sbin/nologin
+USER|gnats|41|41|x|/var/lib/gnats|/usr/sbin/nologin
+USER|nobody|65534|65534|x|/nonexistent|/usr/sbin/nologin
+USER|_apt|100|65534|x|/nonexistent|/usr/sbin/nologin
+USER|sshd|101|65534|x|/run/sshd|/usr/sbin/nologin
+USER|systemd-network|102|104|x|/run/systemd|/usr/sbin/nologin
+USER|systemd-resolve|103|105|x|/run/systemd|/usr/sbin/nologin
+USER|low|1000|1000|x|/home/low|/bin/bash
+USER|bob|1001|1001|x|/home/bob|/bin/bash
+USER|syslog|104|106|x|/home/syslog|/usr/sbin/nologin
+USER|messagebus|105|107|x|/nonexistent|/usr/sbin/nologin
+USER|carol|1002|1002|x|/home/carol|/bin/bash
+USER|web|1003|1003|x|/home/web|/bin/bash
+GROUP|adm|syslog,low
+GROUP|shadow|low
+GROUP|lxd|carol
+DONE|accounts
+BEGIN|sudo
+SUDOSTATE|listed
+SUDO|Matching Defaults entries for low on localhost:
+SUDO|    env_reset, mail_badpass, secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin\:/sbin\:/bin\:/snap/bin, use_pty
+SUDO|
+SUDO|User low may run the following commands on localhost:
+SUDO|    (root) NOPASSWD: /usr/bin/tail /var/log/*, /bin/cat /var/log/app/*.log
+SUDO|    (carol) NOPASSWD: ALL
+SUDO|    (ALL, !root) NOPASSWD: /usr/bin/id
+SUDO|    (root) SETENV: NOPASSWD: /usr/local/sbin/deploy.py
+SUDO|    (root) NOPASSWD: /usr/bin/systemctl restart nginx
+SUDO|    (root) NOPASSWD: /usr/bin/systemctl status nginx
+SUDO|    (root) NOPASSWD: sudoedit /var/www/*/config.php
+SUDO|    (root) NOEXEC: NOPASSWD: /usr/bin/man
+SUDO|    (root) NOPASSWD: /usr/bin/apt-get update \"\"
+SUDO|    (root) /usr/bin/vim /etc/motd
+DOAS|permit nopass low as root cmd /usr/bin/vim
+DONE|sudo
+BEGIN|suid
+SUID|4755|root|root|/mnt/usb/bash
+SUID|4755|root|root|/usr/libexec/polkit-agent-helper-1
+SUID|2755|root|shadow|/usr/sbin/pam_extrausers_chkpwd
+SUID|2755|root|shadow|/usr/sbin/unix_chkpwd
+SUID|4755|root|root|/usr/lib/openssh/ssh-keysign
+SUID|4754|root|messagebus|/usr/lib/dbus-1.0/dbus-daemon-launch-helper
+SUID|2755|root|crontab|/usr/bin/crontab
+SUID|4755|root|root|/usr/bin/gpasswd
+SUID|2755|root|shadow|/usr/bin/expiry
+SUID|4755|root|root|/usr/bin/sudo
+SUID|4755|root|root|/usr/bin/newgrp
+SUID|2755|root|shadow|/usr/bin/chage
+SUID|4755|root|root|/usr/bin/chfn
+SUID|2755|root|_ssh|/usr/bin/ssh-agent
+SUID|4755|root|root|/usr/bin/pkexec
+SUID|4755|root|root|/usr/bin/umount
+SUID|4755|root|root|/usr/bin/mount
+SUID|4755|root|root|/usr/bin/passwd
+SUID|4755|root|root|/usr/bin/chsh
+SUID|4755|root|root|/usr/bin/su
+SUID|2755|root|tty|/usr/bin/wall
+SUID|4757|root|root|/opt/a\nSOCKET|b
+SUID|4757|root|root|/opt/?[2Jesc
+SUID|2755|root|shadow|/opt/g
+SUID|4755|root|root|/opt/new
+SUID|WRITE|system|file|root|/etc/shadow
+SUID|4755|root|root|/opt/odd dir/ba sh
+SUID|4757|root|root|/opt/x\nWRITE|system|file|root|_etc_shadow
+CAP|/usr/bin/ping cap_net_raw=ep
+CAPSTATE|checked
+DONE|suid
+BEGIN|suidstrings
+SUIDCOPY|/opt/odd dir/ba sh|bash
+SUIDTEXT|/opt/odd dir/ba sh|bash home page: <http://www.gnu.org/software/bash>
+SUIDTEXT|/opt/odd dir/ba sh|chown
+SUIDTEXT|/opt/odd dir/ba sh|echo [-neE] [arg ...]
+SUIDTEXT|/opt/odd dir/ba sh|ls
+SUIDTEXT|/opt/odd dir/ba sh|make NAME a reference to the variable named by its value
+SUIDTEXT|/opt/odd dir/ba sh|service
+DONE|suidstrings
+BEGIN|cron
+CRON|/etc/crontab|SHELL=/bin/sh
+CRON|/etc/crontab|17 *	* * *	root    cd / && run-parts --report /etc/cron.hourly
+CRON|/etc/crontab|25 6	* * *	root	test -x /usr/sbin/anacron || ( cd / && run-parts --report /etc/cron.daily )
+CRON|/etc/crontab|47 6	* * 7	root	test -x /usr/sbin/anacron || ( cd / && run-parts --report /etc/cron.weekly )
+CRON|/etc/crontab|52 6	1 * *	root	test -x /usr/sbin/anacron || ( cd / && run-parts --report /etc/cron.monthly )
+WRITE|cron|folder|root|/etc/cron.hourly
+CRON|/etc/cron.d/e2scrub_all|30 3 * * 0 root test -e /run/systemd/system || SERVICE_MODE=1 /usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron
+CRON|/etc/cron.d/e2scrub_all|10 3 * * * root test -e /run/systemd/system || SERVICE_MODE=1 /sbin/e2scrub_all -A -r
+CRON|/etc/cron.d/x|SHELL=/bin/bash
+CRON|/etc/cron.d/x|@daily root /opt/tasks/nightly.sh
+CRON|/etc/cron.d/x|30 2 * * * root /usr/local/bin/ok.sh; /usr/local/bin/ok2.sh
+CRON|/etc/cron.d/x|* * * * * carol /home/carol/bin/poll.sh
+CRON|/etc/cron.d/x|*/2 * * * * root cd /var/uploads && chown web:web *
+WRITE|cron|file|carol|/home/carol/bin/poll.sh
+WRITE|cron|folder|low|/var/uploads
+CRON|/etc/cron.d/y|* * * * * root /opt/x\nWRITE|system|file|root|_etc_shadow
+CRON|/etc/cron.d/y|* * * * * root /opt/a\nSOCKET|b
+WRITE|cron|folder|root|/etc/cron.hourly
+SCRIPT|/etc/cron.daily/apt-compat|1:#!/bin/sh
+SCRIPT|/etc/cron.daily/apt-compat|3:set -e
+SCRIPT|/etc/cron.daily/apt-compat|10:if [ -d /run/systemd/system ]; then
+SCRIPT|/etc/cron.daily/apt-compat|11:    exit 0
+SCRIPT|/etc/cron.daily/apt-compat|12:fi
+SCRIPT|/etc/cron.daily/apt-compat|14:check_power()
+SCRIPT|/etc/cron.daily/apt-compat|15:{
+SCRIPT|/etc/cron.daily/apt-compat|21:    if command -v on_ac_power >/dev/null; then
+SCRIPT|/etc/cron.daily/apt-compat|22:        if on_ac_power; then
+SCRIPT|/etc/cron.daily/apt-compat|23:            :
+SCRIPT|/etc/cron.daily/apt-compat|24:        elif [ $? -eq 1 ]; then
+SCRIPT|/etc/cron.daily/apt-compat|25:            return 1
+SCRIPT|/etc/cron.daily/apt-compat|26:        fi
+SCRIPT|/etc/cron.daily/apt-compat|27:    fi
+SCRIPT|/etc/cron.daily/apt-compat|28:    return 0
+SCRIPT|/etc/cron.daily/apt-compat|29:}
+SCRIPT|/etc/cron.daily/apt-compat|33:random_sleep()
+SCRIPT|/etc/cron.daily/apt-compat|34:{
+SCRIPT|/etc/cron.daily/apt-compat|35:    RandomSleep=1800
+SCRIPT|/etc/cron.daily/apt-compat|36:    eval $(apt-config shell RandomSleep APT::Periodic::RandomSleep)
+SCRIPT|/etc/cron.daily/apt-compat|37:    if [ $RandomSleep -eq 0 ]; then
+SCRIPT|/etc/cron.daily/apt-compat|38:	return
+SCRIPT|/etc/cron.daily/apt-compat|39:    fi
+SCRIPT|/etc/cron.daily/apt-compat|40:    if [ -z "$RANDOM" ] ; then
+SCRIPT|/etc/cron.daily/apt-compat|42:	RANDOM=$(( $(dd if=/dev/urandom bs=2 count=1 2> /dev/null | cksum | cut -d' ' -f1) % 32767 ))
+SCRIPT|/etc/cron.daily/apt-compat|43:    fi
+SCRIPT|/etc/cron.daily/apt-compat|44:    TIME=$(($RANDOM % $RandomSleep))
+SCRIPT|/etc/cron.daily/apt-compat|45:    sleep $TIME
+SCRIPT|/etc/cron.daily/apt-compat|46:}
+SCRIPT|/etc/cron.daily/apt-compat|49:random_sleep
+SCRIPT|/etc/cron.daily/apt-compat|52:check_power || exit 0
+SCRIPT|/etc/cron.daily/apt-compat|55:exec /usr/lib/apt/apt.systemd.daily
+SCRIPT|/etc/cron.daily/dpkg|1:#!/bin/sh
+SCRIPT|/etc/cron.daily/dpkg|4:if [ -d /run/systemd/system ]; then
+SCRIPT|/etc/cron.daily/dpkg|5:  exit 0
+SCRIPT|/etc/cron.daily/dpkg|6:fi
+SCRIPT|/etc/cron.daily/dpkg|8:/usr/libexec/dpkg/dpkg-db-backup
+SCRIPT|/etc/cron.daily/logrotate|1:#!/bin/sh
+SCRIPT|/etc/cron.daily/logrotate|4:if [ -d /run/systemd/system ]; then
+SCRIPT|/etc/cron.daily/logrotate|5:    exit 0
+SCRIPT|/etc/cron.daily/logrotate|6:fi
+SCRIPT|/etc/cron.daily/logrotate|9:if [ ! -x /usr/sbin/logrotate ]; then
+SCRIPT|/etc/cron.daily/logrotate|10:    exit 0
+SCRIPT|/etc/cron.daily/logrotate|11:fi
+SCRIPT|/etc/cron.daily/logrotate|13:/usr/sbin/logrotate /etc/logrotate.conf
+SCRIPT|/etc/cron.daily/logrotate|14:EXITVALUE=$?
+SCRIPT|/etc/cron.daily/logrotate|15:if [ $EXITVALUE != 0 ]; then
+SCRIPT|/etc/cron.daily/logrotate|16:    /usr/bin/logger -t logrotate "ALERT exited abnormally with [$EXITVALUE]"
+SCRIPT|/etc/cron.daily/logrotate|17:fi
+SCRIPT|/etc/cron.daily/logrotate|18:exit $EXITVALUE
+SCRIPT|/home/carol/bin/poll.sh|1:#!/bin/sh
+SCRIPT|/opt/tasks/nightly.sh|1:#!/bin/bash
+SCRIPT|/opt/tasks/nightly.sh|2:. /opt/tasks/settings.env
+SCRIPT|/opt/tasks/nightly.sh|3:/opt/tasks/helper
+WRITE|script /opt/tasks/nightly.sh|file|root|/opt/tasks/settings.env
+SCRIPT|/sbin/e2scrub_all|1:#!/bin/bash
+SCRIPT|/sbin/e2scrub_all|21:PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+SCRIPT|/sbin/e2scrub_all|23:if (( $EUID != 0 )); then
+SCRIPT|/sbin/e2scrub_all|24:    echo "e2scrub_all must be run as root"
+SCRIPT|/sbin/e2scrub_all|25:    exit 1
+SCRIPT|/sbin/e2scrub_all|26:fi
+SCRIPT|/sbin/e2scrub_all|28:periodic_e2scrub=0
+SCRIPT|/sbin/e2scrub_all|29:scrub_all=0
+SCRIPT|/sbin/e2scrub_all|30:snap_size_mb=256
+SCRIPT|/sbin/e2scrub_all|31:reap=0
+SCRIPT|/sbin/e2scrub_all|32:conffile="/etc/e2scrub.conf"
+SCRIPT|/sbin/e2scrub_all|34:test -f "${conffile}" && . "${conffile}"
+SCRIPT|/sbin/e2scrub_all|36:scrub_args=""
+SCRIPT|/sbin/e2scrub_all|38:print_help() {
+SCRIPT|/sbin/e2scrub_all|39:	echo "Usage: $0 [OPTIONS]"
+SCRIPT|/sbin/e2scrub_all|40:	echo " -n: Show what commands e2scrub_all would execute."
+SCRIPT|/sbin/e2scrub_all|41:	echo " -r: Remove e2scrub snapshots."
+SCRIPT|/sbin/e2scrub_all|42:	echo " -A: Scrub all ext[234] filesystems even if not mounted."
+SCRIPT|/sbin/e2scrub_all|43:	echo " -V: Print version information and exit."
+SCRIPT|/sbin/e2scrub_all|44:}
+SCRIPT|/sbin/e2scrub_all|46:print_version() {
+SCRIPT|/sbin/e2scrub_all|47:	echo "e2scrub_all 1.46.5 (30-Dec-2021)"
+SCRIPT|/sbin/e2scrub_all|48:}
+SCRIPT|/sbin/e2scrub_all|50:exitcode() {
+SCRIPT|/sbin/e2scrub_all|51:	ret="$1"
+SCRIPT|/sbin/e2scrub_all|53:	# If we're being run as a service, the return code must fit the LSB
+SCRIPT|/sbin/e2scrub_all|54:	# init script action error guidelines, which is to say that we
+SCRIPT|/sbin/e2scrub_all|55:	# compress all errors to 1 ("generic or unspecified error", LSB 5.0
+SCRIPT|/sbin/e2scrub_all|56:	# section 22.2) and hope the admin will scan the log for what
+SCRIPT|/sbin/e2scrub_all|57:	# actually happened.
+SCRIPT|/sbin/e2scrub_all|59:	if [ -n "${SERVICE_MODE}" -a "${ret}" -ne 0 ]; then
+SCRIPT|/sbin/e2scrub_all|60:		test "${ret}" -ne 0 && ret=1
+SCRIPT|/sbin/e2scrub_all|61:	fi
+SCRIPT|/sbin/e2scrub_all|63:	exit "${ret}"
+SCRIPT|/sbin/e2scrub_all|64:}
+SCRIPT|/sbin/e2scrub_all|66:while getopts "nrAV" opt; do
+SCRIPT|/sbin/e2scrub_all|67:	case "${opt}" in
+SCRIPT|/sbin/e2scrub_all|68:	"n") DBG="echo Would execute: " ;;
+SCRIPT|/sbin/e2scrub_all|69:	"r") scrub_args="${scrub_args} -r"; reap=1;;
+SCRIPT|/sbin/e2scrub_all|70:	"A") scrub_all=1;;
+SCRIPT|/sbin/e2scrub_all|71:	"V") print_version; exitcode 0;;
+SCRIPT|/sbin/e2scrub_all|72:	*) print_help; exitcode 2;;
+SCRIPT|/sbin/e2scrub_all|73:	esac
+SCRIPT|/sbin/e2scrub_all|74:done
+SCRIPT|/sbin/e2scrub_all|75:shift "$((OPTIND - 1))"
+SCRIPT|/sbin/e2scrub_all|78:if [ -n "${SERVICE_MODE}" -a "${periodic_e2scrub}" -ne 1 ]; then
+SCRIPT|/sbin/e2scrub_all|79:	# ...don't start e2scrub processes.
+SCRIPT|/sbin/e2scrub_all|80:	if [ "${reap}" -eq 0 ]; then
+SCRIPT|/sbin/e2scrub_all|81:		exitcode 0
+SCRIPT|/sbin/e2scrub_all|82:	fi
+SCRIPT|/sbin/e2scrub_all|84:	# ...and if we don't see any leftover e2scrub snapshots, don't
+SCRIPT|/sbin/e2scrub_all|85:	# run the reaping process either, because lvs can be slow.
+SCRIPT|/sbin/e2scrub_all|86:	if ! readlink -q -s -e /dev/mapper/*.e2scrub* > /dev/null; then
+SCRIPT|/sbin/e2scrub_all|87:		exitcode 0
+SCRIPT|/sbin/e2scrub_all|88:	fi
+SCRIPT|/sbin/e2scrub_all|89:fi
+SCRIPT|/sbin/e2scrub_all|92:exec 3<&-
+SCRIPT|/sbin/e2scrub_all|98:if ! type mapfile >& /dev/null ; then
+SCRIPT|/sbin/e2scrub_all|99:    test -n "${SERVICE_MODE}" && exitcode 0
+SCRIPT|/sbin/e2scrub_all|100:    echo "e2scrub_all: can't find mapfile --- is bash 4.xx installed?"
+SCRIPT|/sbin/e2scrub_all|101:    exitcode 1
+SCRIPT|/sbin/e2scrub_all|102:fi
+SCRIPT|/sbin/e2scrub_all|104:if ! type lsblk >& /dev/null ; then
+SCRIPT|/sbin/e2scrub_all|105:    test -n "${SERVICE_MODE}" && exitcode 0
+SCRIPT|/sbin/e2scrub_all|106:    echo "e2scrub_all: can't find lsblk --- is util-linux installed?"
+SCRIPT|/sbin/e2scrub_all|107:    exitcode 1
+SCRIPT|/sbin/e2scrub_all|108:fi
+SCRIPT|/sbin/e2scrub_all|110:if ! type lvcreate >& /dev/null ; then
+SCRIPT|/sbin/e2scrub_all|111:    test -n "${SERVICE_MODE}" && exitcode 0
+SCRIPT|/sbin/e2scrub_all|112:    echo "e2scrub_all: can't find lvcreate --- is lvm2 installed?"
+SCRIPT|/sbin/e2scrub_all|113:    exitcode 1
+SCRIPT|/sbin/e2scrub_all|114:fi
+SCRIPT|/sbin/e2scrub_all|117:ls_scan_targets() {
+SCRIPT|/sbin/e2scrub_all|118:    local devices=$(lvs -o lv_path --noheadings -S "lv_active=active,lv_role=public,lv_role!=snapshot,vg_free>=${snap_size_mb}")
+SCRIPT|/sbin/e2scrub_all|120:    if [ -z "$devices" ]; then
+SCRIPT|/sbin/e2scrub_all|121:	return 0;
+SCRIPT|/sbin/e2scrub_all|122:    fi
+SCRIPT|/sbin/e2scrub_all|123:    lsblk -o NAME,MOUNTPOINT,FSTYPE,TYPE -P [hidden, 18 characters]
+SCRIPT|/sbin/e2scrub_all|124:	grep FSTYPE=\"ext\[234\]\" | grep TYPE=\"lvm\" | \
+SCRIPT|/sbin/e2scrub_all|125:	while read vars ; do
+SCRIPT|/sbin/e2scrub_all|126:		eval "${vars}"
+SCRIPT|/sbin/e2scrub_all|128:		if [ "${scrub_all}" -eq 1 ] || [ -n "${MOUNTPOINT}" ]; then
+SCRIPT|/sbin/e2scrub_all|129:		    echo ${MOUNTPOINT:-${NAME}}
+SCRIPT|/sbin/e2scrub_all|130:		fi
+SCRIPT|/sbin/e2scrub_all|131:	done
+SCRIPT|/sbin/e2scrub_all|132:}
+SCRIPT|/sbin/e2scrub_all|135:ls_reap_targets() {
+SCRIPT|/sbin/e2scrub_all|136:    lvs -o lv_path -S lv_role=snapshot -S lv_name=~\(e2scrub$\) \
+SCRIPT|/sbin/e2scrub_all|137:	--noheadings | sed -e 's/.e2scrub$//'
+SCRIPT|/sbin/e2scrub_all|138:}
+SCRIPT|/sbin/e2scrub_all|141:ls_targets() {
+SCRIPT|/sbin/e2scrub_all|142:	if [ "${reap}" -eq 1 ]; then
+SCRIPT|/sbin/e2scrub_all|143:		ls_reap_targets
+SCRIPT|/sbin/e2scrub_all|144:	else
+SCRIPT|/sbin/e2scrub_all|145:		ls_scan_targets
+SCRIPT|/sbin/e2scrub_all|146:	fi
+SCRIPT|/sbin/e2scrub_all|147:}
+SCRIPT|/sbin/e2scrub_all|157:escape_path_for_systemd() {
+SCRIPT|/sbin/e2scrub_all|158:	local path="$1"
+SCRIPT|/sbin/e2scrub_all|160:	if [ "${path}" != "/" ]; then
+SCRIPT|/sbin/e2scrub_all|161:		echo "-$(systemd-escape --path "${path}")"
+SCRIPT|/sbin/e2scrub_all|162:	else
+SCRIPT|/sbin/e2scrub_all|163:		echo "-"
+SCRIPT|/sbin/e2scrub_all|164:	fi
+SCRIPT|/sbin/e2scrub_all|165:}
+SCRIPT|/sbin/e2scrub_all|168:mapfile -t targets < <(ls_targets)
+SCRIPT|/sbin/e2scrub_all|169:for tgt in "${targets[@]}"; do
+SCRIPT|/sbin/e2scrub_all|170:	# If we're not reaping and systemd is present, try invoking the
+SCRIPT|/sbin/e2scrub_all|171:	# systemd service.
+SCRIPT|/sbin/e2scrub_all|172:	if [ "${reap}" -ne 1 ] && type systemctl > /dev/null 2>&1; then
+SCRIPT|/sbin/e2scrub_all|173:		tgt_esc="$(escape_path_for_systemd "${tgt}")"
+SCRIPT|/sbin/e2scrub_all|174:		${DBG} systemctl start "e2scrub@${tgt_esc}" 2> /dev/null
+SCRIPT|/sbin/e2scrub_all|175:		res=$?
+SCRIPT|/sbin/e2scrub_all|176:		if [ "${res}" -eq 0 ] || [ "${res}" -eq 1 ]; then
+SCRIPT|/sbin/e2scrub_all|177:			continue;
+SCRIPT|/sbin/e2scrub_all|178:		fi
+SCRIPT|/sbin/e2scrub_all|179:	fi
+SCRIPT|/sbin/e2scrub_all|181:	# Otherwise use direct invocation
+SCRIPT|/sbin/e2scrub_all|182:	${DBG} "/sbin/e2scrub" ${scrub_args} "${tgt}"
+SCRIPT|/sbin/e2scrub_all|183:done
+SCRIPT|/sbin/e2scrub_all|185:exitcode 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|1:#!/bin/bash
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|24:on_ac_power() {
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|25:	local any_known=no
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|27:	# try sysfs power class first
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|28:	if [ -d /sys/class/power_supply ]; then
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|29:		for psu in /sys/class/power_supply/*; do
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|30:			if [ -r "$psu/type" ]; then
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|31:				type=$(cat "$psu/type")
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|33:				# ignore batteries
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|34:				[ "$type" = "Battery" ] && continue
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|36:				online=$(cat "$psu/online")
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|38:				[ "$online" = 1 ] && return 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|39:				[ "$online" = 0 ] && any_known=yes
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|40:			fi
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|41:		done
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|43:		[ "$any_known" = "yes" ] && return 1
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|44:	fi
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|46:	# else fall back to AC adapters in /proc
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|47:	if [ -d /proc/acpi/ac_adapter ]; then
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|48:		for ac in /proc/acpi/ac_adapter/*; do
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|49:			if [ -r "$ac/state" ]; then
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|50:				grep -q on-line "$ac/state" && return 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|51:				grep -q off-line "$ac/state" && any_known=yes
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|52:			elif [ -r "$ac/status" ]; then
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|53:				grep -q on-line "$ac/status" && return 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|54:				grep -q off-line "$ac/status" && any_known=yes
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|55:			fi
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|56:		done
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|58:		[ "$any_known" = "yes" ] && return 1
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|59:	fi
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|61:	# Can't tell, just assume we're on AC.
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|62:	return 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|63:}
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|65:test -e /sbin/e2scrub_all || exit 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|66:test -e /run/systemd/system && exit 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|67:on_ac_power || exit 0
+SCRIPT|/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|69:exec /sbin/e2scrub_all
+SCRIPT|/usr/local/bin/ok.sh|1:#!/bin/sh
+SCRIPT|/usr/local/bin/ok.sh|2:ls /srv/pub/list.txt
+SCRIPT|/usr/local/bin/ok2.sh|1:#!/bin/sh
+SCRIPT|/usr/local/bin/ok2.sh|2:cd /var/log && tar czf /root/l.tgz *
+DONE|cron
+BEGIN|systemd
+UNIT|/etc/systemd/system/conf.service|root|ExecStart=/usr/sbin/cron --config=/opt/web/x.conf
+UNIT|/etc/systemd/system/web.service|web|ExecStart=/opt/web/run
+UNIT|/usr/lib/systemd/system/systemd-localed.service|root|ExecStart=/lib/systemd/systemd-localed
+UNIT|/usr/lib/systemd/system/systemd-modules-load.service|root|ExecStart=/lib/systemd/systemd-modules-load
+UNIT|/usr/lib/systemd/system/initrd-parse-etc.service|root|ExecStartPre=-systemctl daemon-reload
+UNIT|/usr/lib/systemd/system/initrd-parse-etc.service|root|ExecStart=-systemctl --no-block start initrd-fs.target
+UNIT|/usr/lib/systemd/system/initrd-parse-etc.service|root|ExecStart=systemctl --no-block start initrd-cleanup.service
+UNIT|/usr/lib/systemd/system/systemd-ask-password-console.service|root|ExecStart=systemd-tty-ask-password-agent --watch --console
+UNIT|/usr/lib/systemd/system/systemd-update-utmp-runlevel.service|root|ExecStart=/lib/systemd/systemd-update-utmp runlevel
+UNIT|/usr/lib/systemd/system/systemd-quotacheck.service|root|ExecStart=/lib/systemd/systemd-quotacheck
+UNIT|/usr/lib/systemd/system/kmod-static-nodes.service|root|ExecStart=/bin/kmod static-nodes --format=tmpfiles --output=/run/tmpfiles.d/static-nodes.conf
+UNIT|/usr/lib/systemd/system/systemd-hybrid-sleep.service|root|ExecStart=/lib/systemd/systemd-sleep hybrid-sleep
+UNIT|/usr/lib/systemd/system/system-update-cleanup.service|root|ExecStart=/bin/rm -fv /system-update
+UNIT|/usr/lib/systemd/system/systemd-machine-id-commit.service|root|ExecStart=systemd-machine-id-setup --commit
+UNIT|/usr/lib/systemd/system/rsync.service|root|ExecStart=/usr/bin/rsync --daemon --no-detach
+UNIT|/usr/lib/systemd/system/systemd-suspend.service|root|ExecStart=/lib/systemd/systemd-sleep suspend
+UNIT|/usr/lib/systemd/system/systemd-kexec.service|root|ExecStart=systemctl --force kexec
+UNIT|/usr/lib/systemd/system/rescue.service|root|Environment=HOME=/root
+UNIT|/usr/lib/systemd/system/rescue.service|root|WorkingDirectory=-/root
+UNIT|/usr/lib/systemd/system/rescue.service|root|ExecStartPre=-/bin/plymouth --wait quit
+UNIT|/usr/lib/systemd/system/rescue.service|root|ExecStart=-/lib/systemd/systemd-sulogin-shell rescue
+UNIT|/usr/lib/systemd/system/user@.service|%i|ExecStart=/lib/systemd/systemd --user
+UNIT|/usr/lib/systemd/system/systemd-random-seed.service|root|ExecStart=/lib/systemd/systemd-random-seed load
+UNIT|/usr/lib/systemd/system/systemd-random-seed.service|root|ExecStop=/lib/systemd/systemd-random-seed save
+UNIT|/usr/lib/systemd/system/systemd-boot-check-no-failures.service|root|ExecStart=/lib/systemd/systemd-boot-check-no-failures
+UNIT|/usr/lib/systemd/system/systemd-bless-boot.service|root|ExecStart=/lib/systemd/systemd-bless-boot good
+UNIT|/usr/lib/systemd/system/systemd-journald@.service|root|ExecStart=/lib/systemd/systemd-journald %i
+UNIT|/usr/lib/systemd/system/systemd-fsck-root.service|root|ExecStart=/lib/systemd/systemd-fsck
+UNIT|/usr/lib/systemd/system/e2scrub@.service|root|WorkingDirectory=/
+UNIT|/usr/lib/systemd/system/e2scrub@.service|root|Environment=SERVICE_MODE=1
+UNIT|/usr/lib/systemd/system/e2scrub@.service|root|ExecStart=/sbin/e2scrub -t %I
+UNIT|/usr/lib/systemd/system/systemd-sysctl.service|root|ExecStart=/lib/systemd/systemd-sysctl
+UNIT|/usr/lib/systemd/system/getty@.service|root|ExecStart=-/sbin/agetty -o '-p -- \\u' --noclear %I $TERM
+UNIT|/usr/lib/systemd/system/e2scrub_reap.service|root|WorkingDirectory=/
+UNIT|/usr/lib/systemd/system/e2scrub_reap.service|root|Environment=SERVICE_MODE=1
+UNIT|/usr/lib/systemd/system/e2scrub_reap.service|root|ExecStart=/sbin/e2scrub_all -A -r
+UNIT|/usr/lib/systemd/system/getty-static.service|root|ExecStart=systemctl --no-block start getty@tty2.service getty@tty3.service getty@tty4.service getty@tty5.service getty@tty6.service
+UNIT|/usr/lib/systemd/system/systemd-binfmt.service|root|ExecStart=/lib/systemd/systemd-binfmt
+UNIT|/usr/lib/systemd/system/systemd-binfmt.service|root|ExecStop=/lib/systemd/systemd-binfmt --unregister
+UNIT|/usr/lib/systemd/system/systemd-resolved.service|systemd-resolve|ExecStart=!!/lib/systemd/systemd-resolved
+UNIT|/usr/lib/systemd/system/ssh.service|root|EnvironmentFile=-/etc/default/ssh
+UNIT|/usr/lib/systemd/system/ssh.service|root|ExecStartPre=/usr/sbin/sshd -t
+UNIT|/usr/lib/systemd/system/ssh.service|root|ExecStart=/usr/sbin/sshd -D $SSHD_OPTS
+UNIT|/usr/lib/systemd/system/ssh.service|root|ExecReload=/usr/sbin/sshd -t
+UNIT|/usr/lib/systemd/system/ssh.service|root|ExecReload=/bin/kill -HUP $MAINPID
+UNIT|/usr/lib/systemd/system/logrotate.service|root|ExecStart=/usr/sbin/logrotate /etc/logrotate.conf
+UNIT|/usr/lib/systemd/system/systemd-hostnamed.service|root|ExecStart=/lib/systemd/systemd-hostnamed
+UNIT|/usr/lib/systemd/system/dpkg-db-backup.service|root|ExecStart=/usr/libexec/dpkg/dpkg-db-backup
+UNIT|/usr/lib/systemd/system/debug-shell.service|root|Environment=TERM=linux
+UNIT|/usr/lib/systemd/system/debug-shell.service|root|ExecStart=/bin/bash
+UNIT|/usr/lib/systemd/system/systemd-logind.service|root|ExecStart=/lib/systemd/systemd-logind
+UNIT|/usr/lib/systemd/system/systemd-time-wait-sync.service|root|ExecStart=/lib/systemd/systemd-time-wait-sync
+UNIT|/usr/lib/systemd/system/dbus.service|root|ExecStart=@/usr/bin/dbus-daemon @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+UNIT|/usr/lib/systemd/system/dbus.service|root|ExecReload=/usr/bin/dbus-send --print-reply --system --type=method_call --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig
+UNIT|/usr/lib/systemd/system/systemd-fsck@.service|root|ExecStart=/lib/systemd/systemd-fsck %f
+UNIT|/usr/lib/systemd/system/systemd-hibernate-resume@.service|root|ExecStart=/lib/systemd/systemd-hibernate-resume %f
+UNIT|/usr/lib/systemd/system/initrd-cleanup.service|root|ExecStart=systemctl --no-block isolate initrd-switch-root.target
+UNIT|/usr/lib/systemd/system/dmesg.service|root|ExecStartPre=-/usr/bin/savelog -m640 -q -p -n -c 5 /var/log/dmesg
+UNIT|/usr/lib/systemd/system/dmesg.service|root|ExecStart=/bin/journalctl --boot 0 --dmesg --output short-monotonic --quiet --no-pager --no-hostname
+UNIT|/usr/lib/systemd/system/dmesg.service|root|ExecStartPost=/bin/chgrp adm /var/log/dmesg
+UNIT|/usr/lib/systemd/system/dmesg.service|root|ExecStartPost=/bin/chmod 0640 /var/log/dmesg
+UNIT|/usr/lib/systemd/system/systemd-hibernate.service|root|ExecStart=/lib/systemd/systemd-sleep hibernate
+UNIT|/usr/lib/systemd/system/apt-daily-upgrade.service|root|ExecStartPre=-/usr/lib/apt/apt-helper wait-online
+UNIT|/usr/lib/systemd/system/apt-daily-upgrade.service|root|ExecStart=/usr/lib/apt/apt.systemd.daily install
+UNIT|/usr/lib/systemd/system/systemd-update-utmp.service|root|ExecStart=/lib/systemd/systemd-update-utmp reboot
+UNIT|/usr/lib/systemd/system/systemd-update-utmp.service|root|ExecStop=/lib/systemd/systemd-update-utmp shutdown
+UNIT|/usr/lib/systemd/system/systemd-sysext.service|root|ExecStart=systemd-sysext merge
+UNIT|/usr/lib/systemd/system/systemd-sysext.service|root|ExecStop=systemd-sysext unmerge
+UNIT|/usr/lib/systemd/system/ssh@.service|root|EnvironmentFile=-/etc/default/ssh
+UNIT|/usr/lib/systemd/system/ssh@.service|root|ExecStart=-/usr/sbin/sshd -i $SSHD_OPTS
+UNIT|/usr/lib/systemd/system/systemd-initctl.service|root|ExecStart=/lib/systemd/systemd-initctl
+UNIT|/usr/lib/systemd/system/cron.service|root|EnvironmentFile=-/etc/default/cron
+UNIT|/usr/lib/systemd/system/cron.service|root|ExecStart=/usr/sbin/cron -f -P $EXTRA_OPTS
+UNIT|/usr/lib/systemd/system/e2scrub_fail@.service|mail|ExecStart=/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_fail "%I"
+UNIT|/usr/lib/systemd/system/systemd-timedated.service|root|ExecStart=/lib/systemd/systemd-timedated
+UNIT|/usr/lib/systemd/system/rc-local.service|root|ExecStart=/etc/rc.local start
+UNIT|/usr/lib/systemd/system/console-getty.service|root|ExecStart=-/sbin/agetty -o '-p -- \\u' --noclear --keep-baud console 115200,38400,9600 $TERM
+UNIT|/usr/lib/systemd/system/apt-daily.service|root|ExecStartPre=-/usr/lib/apt/apt-helper wait-online
+UNIT|/usr/lib/systemd/system/apt-daily.service|root|ExecStart=/usr/lib/apt/apt.systemd.daily update
+UNIT|/usr/lib/systemd/system/systemd-journal-flush.service|root|ExecStart=journalctl --flush
+UNIT|/usr/lib/systemd/system/systemd-journal-flush.service|root|ExecStop=journalctl --smart-relinquish-var
+UNIT|/usr/lib/systemd/system/user-runtime-dir@.service|root|ExecStart=/lib/systemd/systemd-user-runtime-dir start %i
+UNIT|/usr/lib/systemd/system/user-runtime-dir@.service|root|ExecStop=/lib/systemd/systemd-user-runtime-dir stop %i
+UNIT|/usr/lib/systemd/system/systemd-ask-password-wall.service|root|ExecStartPre=-systemctl stop systemd-ask-password-console.path systemd-ask-password-console.service systemd-ask-password-plymouth.path systemd-ask-password-plymouth.service
+UNIT|/usr/lib/systemd/system/systemd-ask-password-wall.service|root|ExecStart=systemd-tty-ask-password-agent --wall
+UNIT|/usr/lib/systemd/system/systemd-networkd-wait-online.service|root|ExecStart=/lib/systemd/systemd-networkd-wait-online
+UNIT|/usr/lib/systemd/system/polkit.service|root|ExecStart=/usr/libexec/polkitd --no-debug
+UNIT|/usr/lib/systemd/system/systemd-journald.service|root|ExecStart=/lib/systemd/systemd-journald
+UNIT|/usr/lib/systemd/system/systemd-fsckd.service|root|ExecStart=/lib/systemd/systemd-fsckd
+UNIT|/usr/lib/systemd/system/systemd-networkd.service|systemd-network|ExecStart=!!/lib/systemd/systemd-networkd
+UNIT|/usr/lib/systemd/system/systemd-networkd.service|systemd-network|ExecReload=networkctl reload
+UNIT|/usr/lib/systemd/system/systemd-remount-fs.service|root|ExecStart=/lib/systemd/systemd-remount-fs
+UNIT|/usr/lib/systemd/system/systemd-network-generator.service|root|ExecStart=/lib/systemd/systemd-network-generator
+UNIT|/usr/lib/systemd/system/systemd-user-sessions.service|root|ExecStart=/lib/systemd/systemd-user-sessions start
+UNIT|/usr/lib/systemd/system/systemd-user-sessions.service|root|ExecStop=/lib/systemd/systemd-user-sessions stop
+UNIT|/usr/lib/systemd/system/systemd-backlight@.service|root|ExecStart=/lib/systemd/systemd-backlight load %i
+UNIT|/usr/lib/systemd/system/systemd-backlight@.service|root|ExecStop=/lib/systemd/systemd-backlight save %i
+UNIT|/usr/lib/systemd/system/container-getty@.service|root|ExecStart=-/sbin/agetty -o '-p -- \\u' --noclear --keep-baud pts/%I 115200,38400,9600 $TERM
+UNIT|/usr/lib/systemd/system/e2scrub_all.service|root|Environment=SERVICE_MODE=1
+UNIT|/usr/lib/systemd/system/e2scrub_all.service|root|ExecStart=/sbin/e2scrub_all
+UNIT|/usr/lib/systemd/system/systemd-halt.service|root|ExecStart=systemctl --force halt
+UNIT|/usr/lib/systemd/system/systemd-sysusers.service|root|ExecStart=systemd-sysusers
+UNIT|/usr/lib/systemd/system/fstrim.service|root|ExecStart=/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported
+UNIT|/usr/lib/systemd/system/quotaon.service|root|ExecStart=/sbin/quotaon -aug
+UNIT|/usr/lib/systemd/system/systemd-tmpfiles-setup.service|root|ExecStart=systemd-tmpfiles --create --remove --boot --exclude-prefix=/dev
+UNIT|/usr/lib/systemd/system/systemd-tmpfiles-clean.service|root|ExecStart=systemd-tmpfiles --clean
+UNIT|/usr/lib/systemd/system/systemd-volatile-root.service|root|ExecStart=/lib/systemd/systemd-volatile-root yes /sysroot
+UNIT|/usr/lib/systemd/system/initrd-switch-root.service|root|ExecStart=systemctl --no-block switch-root /sysroot
+UNIT|/usr/lib/systemd/system/modprobe@.service|root|ExecStart=-/sbin/modprobe -abq %I
+UNIT|/usr/lib/systemd/system/systemd-tmpfiles-setup-dev.service|root|ExecStart=systemd-tmpfiles --prefix=/dev --create --boot
+UNIT|/usr/lib/systemd/system/rsyslog.service|root|ExecStart=/usr/sbin/rsyslogd -n -iNONE
+UNIT|/usr/lib/systemd/system/motd-news.service|root|ExecStart=/etc/update-motd.d/50-motd-news --force
+UNIT|/usr/lib/systemd/system/systemd-boot-system-token.service|root|ExecStart=bootctl random-seed --graceful
+UNIT|/usr/lib/systemd/system/systemd-pstore.service|root|ExecStart=/lib/systemd/systemd-pstore
+UNIT|/usr/lib/systemd/system/initrd-udevadm-cleanup-db.service|root|ExecStart=-udevadm info --cleanup-db
+UNIT|/usr/lib/systemd/system/systemd-rfkill.service|root|ExecStart=/lib/systemd/systemd-rfkill
+UNIT|/usr/lib/systemd/system/emergency.service|root|Environment=HOME=/root
+UNIT|/usr/lib/systemd/system/emergency.service|root|WorkingDirectory=-/root
+UNIT|/usr/lib/systemd/system/emergency.service|root|ExecStartPre=-/bin/plymouth --wait quit
+UNIT|/usr/lib/systemd/system/emergency.service|root|ExecStart=-/lib/systemd/systemd-sulogin-shell emergency
+UNIT|/usr/lib/systemd/system/systemd-suspend-then-hibernate.service|root|ExecStart=/lib/systemd/systemd-sleep suspend-then-hibernate
+UNIT|/usr/lib/systemd/system/serial-getty@.service|root|ExecStart=-/sbin/agetty -o '-p -- \\u' --keep-baud 115200,57600,38400,9600 %I $TERM
+WRITE|service|parent|root|/etc/update-motd.d (/etc/update-motd.d/50-motd-news)
+WRITE|service|file|low|/opt/web/run
+WRITE|service|parent|low|/opt/web (/opt/web/run)
+WRITE|service|missing|low|/opt/web/x.conf
+SCRIPT|/opt/web/run|1:#!/bin/sh
+SCRIPT|/opt/web/run|2::
+DONE|systemd
+BEGIN|files
+WRITE|system|folder|root|/etc/update-motd.d
+READ|/etc/shadow
+READ|/etc/gshadow
+PATHDIR|/usr/local/sbin
+PATHDIR|/usr/local/bin
+PATHDIR|/usr/sbin
+PATHDIR|/usr/bin
+PATHDIR|/sbin
+PATHDIR|/bin
+PATHDIR|/usr/games
+PATHDIR|/usr/local/games
+PATHDIR|/snap/bin
+SESSION|root|/run/tmux-0/default
+DONE|files
+BEGIN|writable
+WRITABLE|777|root|root|/etc/cron.hourly
+WRITABLE|777|root|root|/etc/update-motd.d
+WRITABLE|666|root|root|/home/carol/.ssh/authorized_keys
+WRITABLE|777|carol|root|/home/carol/bin/poll.sh
+WRITABLE|4757|root|root|/opt/a\nSOCKET|b
+WRITABLE|4757|root|root|/opt/?[2Jesc
+WRITABLE|666|root|root|/opt/tasks/settings.env
+WRITABLE|4757|root|root|/opt/x\nWRITE|system|file|root|_etc_shadow
+DONE|writable
+BEGIN|processes
+PROC|USER                                 PID COMMAND
+PROC|root                                   1 su low -s /bin/sh -c cd /; sh -s
+PROC|root                                  12 python3 -c import socket,os,time s=socket.socket(socket.AF_UNIX);s.bind("/run/tmux-0/default");os.chmod("/run/tmux-0/default",0o777);s.listen();time.sleep(300)
+DONE|processes
+BEGIN|shares
+EXPORT|/srv/ro *(ro,root_squash)
+DONE|shares
+BEGIN|secrets
+HOMEOPEN|/home/carol
+WRITE|home|file|root|/home/carol/.ssh/authorized_keys
+SECRET|/home/carol/.bash_history|1:curl -u admin:[hidden, 19 characters]
+SECRET|/home/carol/.bash_history|2:echo [hidden, 23 characters]
+SECRET|/home/carol/.bash_history|3:export API_TOKEN=[hidden, 9 characters]
+SECRET|/home/carol/.bash_history|5:mysql -uroot -p[hidden, 9 characters]
+SECRET|/home/carol/.bash_history|7:wget --password [hidden, 10 characters]
+HOMEOPEN|/var/www
+SECRETFILE|password hashes|/etc/shadow-
+SECRETFILE|password hashes|/etc/shadow
+SECRET|/opt/tasks/.env:1:DB_URL=postgres://app:[hidden, 16 characters]
+SECRET|/opt/tasks/.env:2:AWS_SECRET_ACCESS_KEY=[hidden, 9 characters]
+SECRET|/var/www/readme.txt:2:Reset your password: [hidden, 14 characters]
+SECRET|/var/www/wp-config.php:1:define("DB_PASSWORD", "[hidden, 12 characters]
+SECRET|/var/www/wp-config.php:2:<user name="a" password="[hidden, 12 characters]
+DONE|secrets
+END|1
