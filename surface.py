@@ -394,6 +394,7 @@ class AttackSurface:
     paths: dict = field(default_factory=dict)
     fingerprinted: set = field(default_factory=set)   # ports whatweb ran on
     enumerated: set = field(default_factory=set)      # ports gobuster/ffuf-dir ran on
+    vhost_unfinished: set = field(default_factory=set)   # ran, but not to the end
     vhost_fuzzed: set = field(default_factory=set)    # domains ffuf-vhost ran on
     dns_enumerated: bool = False
     searchsploit_queries: list = field(default_factory=list)
@@ -510,8 +511,14 @@ class AttackSurface:
         elif tool_name == "run_ffuf":
             if tool_input.get("mode") == "vhost":
                 domain = (tool_input.get("domain") or "").strip()
-                if domain:
+                # Counted only if it ran to the end. Until v1.6.6 a fuzz that
+                # crashed, was refused or lost a third of its requests passed.
+                if domain and not (
+                        parsed.get("parse_error") or parsed.get("partial")
+                        or result.get("timed_out") or (result and not parsed)):
                     self.vhost_fuzzed.add(domain)
+                elif domain:
+                    self.vhost_unfinished.add(domain)
             else:
                 port = int(tool_input.get("port", 80))
                 self.enumerated.add(port)
@@ -815,7 +822,7 @@ def _evidence_check(name: str, now_outcome: str | None, prior_outcome: str | Non
     """
     ok = "the tool ran and returned usable results"
     gap = {
-        "partial": "the scan timed out partway; MISSING IS NOT ABSENT, so this "
+        "partial": "the scan was cut short or lost requests; MISSING IS NOT ABSENT, so this "
                    "is not a finished enumeration",
         # Reached only when nothing fetched a page from this port: the
         # corroborated case returns a pass above.
@@ -1010,6 +1017,12 @@ def coverage(surface: AttackSurface) -> list:
             continue
         now = any(vhost_covered(host, d) for d in surface.vhost_fuzzed)
         prior = any(vhost_covered(host, d) for d in surface.prior_vhost_fuzzed)
+        if not (now or prior) and any(vhost_covered(host, d) for d in surface.vhost_unfinished):
+            checks.append(Check(
+                f"Virtual hosts fuzzed for {host}", False,
+                "the fuzz ran but failed, timed out or lost requests, so finding "
+                "nothing proves nothing", state="partial"))
+            continue
         checks.append(_did(
             f"Virtual hosts fuzzed for {host}",
             now, prior,

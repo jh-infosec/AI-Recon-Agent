@@ -642,6 +642,7 @@ def main():
     # Ctrl+C ends the session early but still writes the report and, in recon,
     # the saved state. Before v1.6.5 it was a traceback and both were lost.
     stopped = False
+    api_error = ""
     for _turn in range(MAX_TURNS):
         def _create(msgs=messages):
             # Two cache breakpoints: the system prompt (which caches the tools
@@ -665,11 +666,12 @@ def main():
             stopped = True
             break
         except Exception as e:  # noqa: BLE001
+            # Not an exit: the coverage table and the saved state are written
+            # below, like any other early end. Before v1.6.6 an expired key
+            # made the next session start from nothing.
             print(explain(e))
-            if not _use_held():
-                report.log_incomplete(f"the API call failed: {type(e).__name__}")
-            report.finalize_note()
-            sys.exit(EXIT_ERROR)
+            api_error = type(e).__name__
+            break
 
         telemetry.record(getattr(response, "usage", None))
 
@@ -682,17 +684,27 @@ def main():
                 # The model's own prose, so the house style applies to it; the
                 # conversation history keeps what it actually wrote.
                 prose = completeness.plain_dashes(block.text)
+                prose = parsers.visible(prose)
                 print(f"\n{console.c('[claude]', console.BLUE, console.BOLD)} {prose.strip()}\n")
                 report.log_analysis(prose)
-                assistant_content.append({"type": "text", "text": block.text})
+                assistant_content.append({"type": "text", "text": block.text.encode(
+                    "utf-8", "replace").decode("utf-8")})
 
             elif block.type == "tool_use":
+                problem = completeness.input_problem(block.input)
                 assistant_content.append(
-                    {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+                    {"type": "tool_use", "id": block.id, "name": block.name,
+                     "input": {} if problem else block.input}
                 )
+                if problem and block.name != "finish_session":
+                    print(console.warn(f"{block.name} was not run: {problem}"))
+                    tool_results.append({
+                        "type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                        "content": f"Not run: {problem}. Send the arguments its schema asks for."})
+                    continue
 
                 if block.name == "finish_session":
-                    payload = completeness.normalise_payload(block.input)
+                    payload = parsers.visible(completeness.normalise_payload(block.input))
                     ok, reason = completeness.validate_session(payload)
                     if not ok and finish_retries < MAX_FINISH_RETRIES:
                         finish_retries += 1
@@ -818,7 +830,10 @@ def main():
 
                 call_log.record(block.name, block.input, result)
                 report.log_tool_call(block.name, block.input, result)
-                surface.ingest(block.name, block.input, result.get("parsed"), result)
+                try:
+                    surface.ingest(block.name, block.input, result.get("parsed"), result)
+                except (TypeError, ValueError, OverflowError, AttributeError) as e:
+                    print(console.warn(f"could not use that result for coverage ({e})"))
 
                 # Prefer the structured object over raw text. Truncated ASCII
                 # cost tokens and lost information exactly where the model
@@ -915,7 +930,7 @@ def main():
     if not completed and not kept:
         report.log_incomplete(
             "it was stopped with Ctrl+C; the coverage table below shows what was done"
-            if stopped else
+            if stopped else f"the API call failed: {api_error}" if api_error else
             "the model never called finish_session; the coverage table below "
             "still reflects what was actually done"
         )
@@ -1025,6 +1040,8 @@ def main():
         )
     if not summary["complete"]:
         print(f"[agent] Methodology incomplete: {', '.join(summary['missed'])}")
+    if api_error:
+        sys.exit(EXIT_ERROR)
     if not completed or not summary["complete"]:
         sys.exit(EXIT_INCOMPLETE)
 

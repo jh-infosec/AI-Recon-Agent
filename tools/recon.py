@@ -114,11 +114,15 @@ def _run(cmd: list, timeout: int = DEFAULT_TIMEOUT, max_stdout: int = 20000) -> 
             "stderr": err[-4000:],
             "timed_out": False,
         }
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        # What it printed before the limit still counts (bytes, even in text mode).
+        out = e.stdout or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", errors="replace")
         return {
             "command": shlex.join(cmd),
             "returncode": None,
-            "stdout": "",
+            "stdout": out.replace("\x1b[2K", "")[-max_stdout:],
             "stderr": f"Timed out after {timeout}s",
             "timed_out": True,
         }
@@ -184,7 +188,9 @@ def _read_json_file(path: Path) -> str:
 # which cuts the opening tag off a long document, and Kenobi's seven services
 # already came to 16,717. The full text is parsed; only what goes into the
 # report is trimmed.
-NMAP_PARSE_CHARS = 5_000_000
+# A sweep where all 65,535 ports answer is about 7 million characters. At the old
+# limit of 5 million it was cut, could not be read, and counted as failed.
+NMAP_PARSE_CHARS = 30_000_000
 SWEEP_TIMEOUT = 300
 SWEEP_MIN_RATE = 1000
 # Some firewalls and honeypots answer on every port. Version-scanning
@@ -223,7 +229,9 @@ def run_nmap(target: str, ports: str = "all") -> dict:
         ports = "all"
     detail = ["-sV", "-sC", "-Pn"]
     if ports == "all":
-        return _nmap_all(target, detail)
+        result = _nmap_all(target, detail)
+        parsers.fold_decoys(result["parsed"])
+        return result
     which = ["--top-ports", "1000"] if ports == "top1000" else ["-p", ports]
     result = _nmap(detail + which, target, 600)
     if result["parsed"].get("hosts"):
@@ -261,6 +269,21 @@ def _nmap_all(target: str, detail: list) -> dict:
         note = (f"{len(found)} ports answered as open, which usually means a firewall "
                 f"answering for all of them" if usable else
                 f"the all-ports sweep did not finish ({why(sweep)})")
+        if usable:
+            # Version-scanning 1000 pretend services with scripts ran past ten
+            # minutes in the sandbox and came back with nothing.
+            second = _nmap(["-sV", "-Pn", "--top-ports", "100"], target, 300)
+            if second["timed_out"] or not second["parsed"].get("hosts"):
+                second["parsed"] = {**sweep["parsed"], "hosts": [
+                    {**h, "ports": [p for p in h.get("ports", [])
+                                    if p["port"] in parsers.USUAL_PORTS]}
+                    for h in sweep["parsed"]["hosts"]]}
+                second["parsed"]["open_ports"] = sorted(set(found) & parsers.USUAL_PORTS)
+                return combined(second, "list", f"{note}, and the version scan failed "
+                                f"({why(second)}), so only well-known ports are listed, "
+                                f"with names guessed from the port number")
+            return combined(second, "list", f"{note}, so only the 100 most common "
+                                            f"ports were checked")
         second = _nmap(detail + ["--top-ports", "1000"], target, 600)
         if not second["parsed"].get("hosts"):
             return combined(second, "top1000",
@@ -397,8 +420,19 @@ def run_gobuster(
     cmd = [binary, "dir", "-u", url, "-w", str(wl), "-t", GOBUSTER_THREADS]
 
     result = _run(cmd, timeout=300)
-    result["parsed"] = parsers.rebase_fuzz_results(
-        parsers.parse_gobuster(result.get("stdout", "")), base)
+    parsed = parsers.parse_gobuster(result.get("stdout", ""))
+    if result.get("timed_out") and parsed.get("results"):
+        parsed["partial"] = True
+        parsers.annotate_fuzz_result(parsed)
+        result["timed_out"] = False
+        result["stderr"] = "Scan hit the 300s limit; these are the paths it reached."
+    elif "non existing urls" in (result.get("stderr") or "") + (result.get("stdout") or ""):
+        parsed["parse_warning"] = (
+            "The server answers addresses that do not exist as if they did, and gobuster "
+            "refuses to scan a site like that. This is NOT an empty site: use run_ffuf, "
+            "which removes the repeated page.")
+        parsers.annotate_fuzz_result(parsed)
+    result["parsed"] = parsers.rebase_fuzz_results(parsed, base)
     return result
 
 
@@ -468,13 +502,16 @@ def run_ffuf(
                 "-u", url,
                 "-H", host_header,
                 "-ac",       # autocalibrate to drop the boilerplate wildcard response
+                # ffuf's own default list, plus the two that mean "slow down".
+                "-mc", "200-299,301,302,307,401,403,405,429,500,503",
                 "-t", FUZZ_THREADS,
                 "-noninteractive",
                 "-of", "json", "-o", str(outfile),
             ]
             cmd += ["-maxtime", str(FFUF_MAXTIME)]
             result = _run(cmd, timeout=FFUF_MAXTIME + 30)
-            result["parsed"] = parsers.parse_ffuf_json(_read_json_file(outfile))
+            result["parsed"] = parsers.judge_fuzz_result(
+                parsers.parse_ffuf_json(_read_json_file(outfile)), result.get("stderr", ""))
             if result.get("timed_out") and result["parsed"].get("results"):
                 result["parsed"]["partial"] = True
                 parsers.annotate_fuzz_result(result["parsed"])
@@ -498,7 +535,8 @@ def run_ffuf(
             binary,
             "-w", f"{wl}:FUZZ",
             "-u", url,
-            "-mc", "200,204,301,302,307,401,403,405",
+            # 429 and 503 are collected to be counted, not reported.
+            "-mc", "200,204,301,302,307,401,403,405,429,503",
             "-t", FUZZ_THREADS,
             "-noninteractive",
             "-of", "json", "-o", str(outfile),
@@ -516,7 +554,8 @@ def run_ffuf(
         # away the entire content-enumeration step. A partial answer beats
         # none, as long as it says it is partial.
         result["parsed"] = parsers.rebase_fuzz_results(
-            parsers.parse_ffuf_json(_read_json_file(outfile)), base)
+            parsers.judge_fuzz_result(parsers.parse_ffuf_json(_read_json_file(outfile)),
+                                      result.get("stderr", "")), base)
         if result.get("timed_out") and result["parsed"].get("results"):
             result["parsed"]["partial"] = True
             # The parser attached its note before `partial` existed, so it

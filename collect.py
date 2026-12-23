@@ -178,6 +178,13 @@ def main(argv=None) -> int:
     if subprocess.run(p["ssh"]).returncode != 0:
         print("[collect] the remote step failed; nothing was copied")
         return EXIT_FAILED
+    # scp puts the folder INSIDE an existing one, so collecting twice used to
+    # leave a second, untrimmed copy in there and the hunt counted every event
+    # twice. A repeat gets a folder of its own.
+    first, n = p["local"], 2
+    while p["local"].exists():
+        p["local"], n = first.with_name(f"{first.name}-{n}"), n + 1
+        p["scp"][-1] = str(p["local"])
     p["local"].parent.mkdir(parents=True, exist_ok=True)
     print("[collect] SSH password again, to copy the files:")
     if subprocess.run(p["scp"]).returncode != 0:

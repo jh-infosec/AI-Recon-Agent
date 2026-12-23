@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.6.6] - 2026-12-23 - third sandbox round: lying servers and dying sessions
+
+Two separated machines this time, with a target that lies about what it has, an API that dies halfway, a model that sends nonsense, and zips with traps in them.
+
+Fixed: **a site that says "found" to everything produced hundreds of fake paths, and the coverage check passed it.** ffuf listed all 305 test words as real. The repeated page is now recognised and removed, and only pages that differ are listed. If every answer is different, nothing is listed and it says why.
+
+Fixed: **a scan that lost requests was called complete.** If more than 5% fail, or the server starts refusing (429 or 503), the result is PARTIAL. A hostname search that crashed or timed out no longer counts as done.
+
+Fixed: a box with every port open ran past ten minutes and came back empty, because nmap's output was longer than the limit and got cut. It now takes about a minute. Ports that share one identical banner in bulk are folded into a single note.
+
+Fixed: **an API failure lost what the session had learned.** A revoked key or a dropped connection now ends like Ctrl+C does, with the coverage table and the saved state written.
+
+Fixed: one malformed tool call from the model ended the session with a traceback. It's now told what was wrong and carries on.
+
+Fixed: gobuster threw away everything it had found if it hit its time limit.
+
+Fixed: running `collect.py` twice for one session put a second, untrimmed copy inside the first, so the hunt counted every event twice.
+
+`ship.sh`: an older zip left in Downloads is no longer offered as an upgrade. A zip that tries to write to your allowlist under another spelling, to `.git`, or outside the folder is refused before it's opened.
+
+Tests: 33 new (1,298 passed, 6 skipped without a Shadowfax checkout).
+
 ## [1.6.5] - 2026-12-22 - second sandbox round: redirects, forged logs, Ctrl+C
 
 The first round tested the recon tools. This one went after everything around them: a trap host outside the allowlist, log lines written by an attacker, damaged files, and sessions cut short.

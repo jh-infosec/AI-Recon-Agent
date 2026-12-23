@@ -23,6 +23,7 @@ let the model try once more, rather than failing the session outright. The
 analysis usually exists; it is in the wrong place.
 """
 
+import math
 import re
 
 MIN_SUMMARY_CHARS = 80
@@ -117,6 +118,24 @@ def retry_message(tool_name: str, reason: str) -> str:
 
 _LONG_DASH = re.compile("[ \t]*[\u2014\u2015][ \t]*")
 _SHORT_DASH = re.compile("[\u2012\u2013]")
+
+
+def input_problem(tool_input) -> str:
+    """
+    Why a tool call's arguments cannot be used, or "" if they can. A model can
+    send a list, null or a nested object where a port should be, and before
+    v1.6.6 that ended the session with a traceback.
+    """
+    if not isinstance(tool_input, dict):
+        return f"the tool input must be an object, not {type(tool_input).__name__}"
+    for key, value in tool_input.items():
+        plain = value is None or isinstance(value, (str, int, float))
+        if isinstance(value, float) and not math.isfinite(value):
+            plain = False
+        if not plain and not (isinstance(value, list)
+                              and all(isinstance(v, str) for v in value)):
+            return f"'{str(key)[:40]}' has a value of the wrong type ({type(value).__name__})"
+    return ""
 
 
 def plain_dashes(text: str) -> str:

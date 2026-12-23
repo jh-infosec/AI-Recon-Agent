@@ -143,7 +143,9 @@ def test_a_firewall_answering_everywhere_is_not_version_scanned(nmap):
     queue += [xml([(n, "open", "x", "") for n in range(1, 500)]),
               xml([(80, "open", "http", "")])]
     p = recon.run_nmap(TARGET)["parsed"]
-    assert p["scope"] == "top1000" and "firewall" in p["scope_note"]
+    # Since v1.6.6 it is the 100 most common ports: 1000 ran past ten minutes.
+    assert p["scope"] == "list" and "firewall" in p["scope_note"]
+    assert "100" in calls[1] and "-sC" not in calls[1]
 
 
 def test_open_ports_survive_a_failed_version_scan(nmap):

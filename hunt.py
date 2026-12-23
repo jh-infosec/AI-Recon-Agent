@@ -421,14 +421,24 @@ def main():
                 # The model's own prose, so the house style applies to it; the
                 # conversation history keeps what it actually wrote.
                 prose = completeness.plain_dashes(block.text)
+                prose = parsers.visible(prose)
                 print(f"\n{console.c('[claude]', console.BLUE, console.BOLD)} {prose.strip()}\n")
                 report.log_analysis(prose)
-                assistant_content.append({"type": "text", "text": block.text})
+                assistant_content.append({"type": "text", "text": block.text.encode(
+                    "utf-8", "replace").decode("utf-8")})
 
             elif block.type == "tool_use":
+                problem = completeness.input_problem(block.input)
                 assistant_content.append(
-                    {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+                    {"type": "tool_use", "id": block.id, "name": block.name,
+                     "input": {} if problem else block.input}
                 )
+                if problem and block.name != "finish_hunt":
+                    print(console.warn(f"{block.name} was not run: {problem}"))
+                    tool_results.append({
+                        "type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                        "content": f"Not run: {problem}. Send the arguments its schema asks for."})
+                    continue
 
                 if block.name == "finish_hunt":
                     # Calling the tool is not the same as producing a
@@ -436,7 +446,7 @@ def main():
                     # analysis in prose and then called this with an empty
                     # payload, producing a report with a heading and nothing
                     # under it - and an exit code of 0.
-                    payload = completeness.normalise_payload(block.input)
+                    payload = parsers.visible(completeness.normalise_payload(block.input))
                     ok, reason = completeness.validate_hunt(payload)
                     if not ok and finish_retries < MAX_FINISH_RETRIES:
                         finish_retries += 1

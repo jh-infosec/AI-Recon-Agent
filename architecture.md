@@ -618,6 +618,14 @@ Log lines are partly written by the attacker (v1.6.5). In an sshd line the
 username is free text, so `auth_summary` requires the program tag, matches the
 message from its start and takes the address from its end.
 
+A wordlist result is judged before it is believed (v1.6.6).
+`parsers.judge_fuzz_result` compares the hits with how many requests were
+answered, refused or lost. It removes a page the server gives to every address
+and marks a scan that lost requests PARTIAL. `parsers.fold_decoys` does the same
+job for ports, and only for identical real banners in bulk: a domain controller
+can have more than 25 open ports that a slow scan leaves unnamed, and hiding
+those would be worse than listing a decoy.
+
 Results are cleaned once, in the agent loop (v1.6.4). `parsers.visible` turns
 control characters into text before a result reaches the screen, the report or
 the model. They're shown and not deleted, because an escape code planted in a

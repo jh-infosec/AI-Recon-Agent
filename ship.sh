@@ -29,6 +29,13 @@ newest_zip() {
         -printf '%f\t%p\n' 2>/dev/null | sort -V | tail -1 | cut -f2
 }
 
+# Is $1 above every version already tagged?
+newer() {
+    local top
+    top=$(git tag -l 'v[0-9]*' | sort -V | tail -1)
+    [ "$1" != "$top" ] && [ "$(printf '%s\n%s\n' "$top" "$1" | sort -V | tail -1)" = "$1" ]
+}
+
 # CI is on a public repo, so its result can be read without a login.
 watch_ci() {
     local url sha
@@ -72,9 +79,10 @@ $dirty"
     local zip="${1:-}" from_branch="" v
     if [ -z "$zip" ]; then
         zip=$(newest_zip)
-        # A zip left over from an earlier release is not news.
+        # A zip left over from an earlier release is not news, and one that was
+        # skipped is not an upgrade: only a version above the newest tag is.
         v=$(basename "$zip" | sed -nE 's/^ai-recon-agent-(v[0-9.]+[0-9]).*/\1/p')
-        [ -n "$v" ] && [ -n "$(git tag -l "$v")" ] && zip=""
+        [ -n "$v" ] && ! newer "$v" && zip=""
     fi
     if [ -n "$zip" ]; then
         say "Installing $(basename "$zip")"
@@ -84,6 +92,10 @@ $dirty"
         local bad
         bad=$(unzip -Z1 "$zip" | grep -E "$PRIVATE")
         [ -z "$bad" ] || stop "the zip contains private files and was not opened: $bad"
+        # "./config/targets.yaml" is the same file by another name and would get
+        # past the check above; a file under .git runs as code on commit.
+        bad=$(unzip -Z1 "$zip" | grep -E '^/|//|(^|/)\.\.?(/|$)|(^|/)\.git(/|$)|\\' | head -3)
+        [ -z "$bad" ] || stop "the zip has unsafe file names and was not opened: $bad"
         unzip -qo "$zip" -d . || undo "Unzipping failed."
     elif [ -n "$(git log "HEAD..$BRANCH" --oneline 2>/dev/null)" ]; then
         say "Installing from $BRANCH"
@@ -99,6 +111,7 @@ $dirty"
     local version title
     version="v$(sed -nE 's/^__version__ = "([^"]+)".*/\1/p' version.py)"
     [ -z "$(git tag -l "$version")" ] || undo "$version already exists."
+    newer "$version" || undo "$version is older than what is already on GitHub."
 
     local leaked
     leaked=$(git diff --cached --name-only --diff-filter=d "$BEFORE" | grep -E "$PRIVATE")

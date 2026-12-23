@@ -28,6 +28,7 @@ against output from tools whose formats change between versions.
 import json
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 
 
 def parse_nmap_xml(xml_text: str) -> dict:
@@ -324,7 +325,7 @@ def compact_for_model(tool_name: str, parsed: dict, budget: int = MODEL_PAYLOAD_
             view["result"] = annotated["result"]
         if parsed.get("partial"):
             view["partial"] = True
-        for key in ("parse_warning", "mode", "calibration_filters"):
+        for key in ("parse_warning", "mode", "calibration_filters", "same_answer"):
             if parsed.get(key):
                 view[key] = parsed[key]
         return view
@@ -592,6 +593,119 @@ PARTIAL_SCAN_NOTE = (
 )
 
 
+# A site that answers "found" to every address, or stops answering halfway,
+# makes a wordlist scan say things that are not true. See judge_fuzz_result.
+SAME_ANSWER_MIN = 30          # fewer hits than this could all be real
+SAME_ANSWER_SHARE = 0.4       # of the words that got an answer
+LOST_SHARE = 0.05
+
+
+def judge_fuzz_result(parsed: dict, stderr: str = "") -> dict:
+    """
+    Check a directory or vhost fuzz against how the server behaved.
+
+    Sandbox round three (v1.6.6): against a site that returns the same 200
+    page for any address, ffuf listed all 305 words as real paths and the gate
+    passed it. Against one that dropped a quarter of the connections, or
+    refused after 50 requests, a partly tried wordlist was called complete.
+
+    - Refusals (429, 503) are taken out of the results and make it partial.
+    - More than 5% failed requests makes it partial.
+    - If a large share of the words "exist" and 80% of those are the same
+      page, that page is removed and what differs is kept. If they are not
+      the same page, nothing can be told apart and none of it is kept.
+    """
+    if not isinstance(parsed, dict) or parsed.get("parse_error") or parsed.get("parse_warning"):
+        return parsed
+    done = re.findall(r"Progress: \[(\d{1,9})/(\d{1,9})\]", stderr or "")
+    lost = re.findall(r"Errors: (\d{1,9})", stderr or "")
+    sent, lost = int(done[-1][0]) if done else 0, int(lost[-1]) if lost else 0
+    vhost = parsed.get("mode") == "vhost"
+    reasons = []
+
+    results = parsed.get("results") or []
+    kept = [r for r in results if r.get("status") not in (429, 503)]
+    limited = len(results) - len(kept)
+    if limited > max(3, LOST_SHARE * sent):
+        reasons.append(f"the server refused {limited} of {sent or 'the'} requests "
+                       f"(429 or 503, too many requests)")
+    if sent and lost > LOST_SHARE * sent:
+        reasons.append(f"{lost} of {sent} requests failed")
+
+    answered = max(sent - limited - lost, 0)
+    if not vhost and len(kept) >= SAME_ANSWER_MIN and len(kept) >= SAME_ANSWER_SHARE * answered:
+        best = None
+        for keys in (("status", "length"), ("status", "words", "lines")):
+            seen = Counter(tuple(r.get(k) for k in keys) for r in kept)
+            page, n = seen.most_common(1)[0]
+            if best is None or n > best[2]:
+                best = (keys, page, n)
+        keys, page, n = best
+        if n >= 0.8 * len(kept):
+            # status and length identify it unless the page echoes the address
+            kept = [r for r in kept if tuple(r.get(k) for k in keys) != page]
+            what = ", ".join(f"{k} {v}" for k, v in zip(keys, page, strict=True))
+            parsed["same_answer"] = (
+                f"The server gives the same page ({what}) for addresses that do not exist: "
+                f"{n} of {answered} words got it. Those were removed as not real. "
+                f"{len(kept)} result(s) differ from it and are listed. A real page that "
+                f"looks exactly like that one would be missed.")
+        else:
+            parsed["parse_warning"] = (
+                f"The server says 'found' to almost anything ({len(kept)} of {answered} words) "
+                f"with different content each time, so real paths cannot be told from made-up "
+                f"ones and none are listed. Read the site and request the paths it mentions.")
+            kept = []
+    if limited or len(kept) != len(results):
+        parsed["results"], parsed["count"] = kept, len(kept)
+    if reasons:
+        parsed["partial"] = True
+        parsed["partial_reason"] = (
+            f"PARTIAL: {' and '.join(reasons)}, so part of the wordlist was never really "
+            f"tried. MISSING DOES NOT MEAN ABSENT. The target may be overloaded, limiting "
+            f"requests or expiring; check it still answers before drawing conclusions.")
+    return annotate_fuzz_result(parsed)
+
+
+# Ports that share one identical banner in bulk are a decoy (portspoof, some
+# honeypots). Windows really does open many identical RPC endpoints. Ports that
+# say nothing are only a decoy in far greater numbers: a domain controller has
+# more than 25 real ones, and a slow scan can leave all of them unnamed.
+DECOY_MIN = 25
+SILENT_DECOY_MIN = 100
+USUAL_PORTS = {21, 22, 25, 53, 80, 88, 110, 111, 135, 139, 143, 389, 443, 445, 636,
+                993, 995, 1433, 2049, 3306, 3389, 5432, 5985, 6379, 8000, 8080, 8443}
+
+
+def fold_decoys(parsed: dict) -> dict:
+    """
+    Take ports that all give the same answer out of a scan, and say so. Each
+    one would otherwise be a line on the console, tokens on every later turn
+    and a gate check of its own. Well-known ports are kept either way.
+    """
+    ports = [p for h in parsed.get("hosts") or [] for p in h.get("ports") or []
+             if p.get("state") == "open"]
+
+    def face(p):
+        if p.get("guess") or not p.get("product"):
+            return ("?", "", "")
+        return (p.get("service"), p.get("product"), p.get("version"))
+    many = {f for f, n in Counter(face(p) for p in ports).items()
+            if n >= (SILENT_DECOY_MIN if f[0] == "?" else DECOY_MIN) and f[0] not in ("msrpc", "ncacn_http")}
+    drop = {p["port"] for p in ports if face(p) in many and p["port"] not in USUAL_PORTS}
+    if not drop:
+        return parsed
+    for h in parsed["hosts"]:
+        h["ports"] = [p for p in h.get("ports") or [] if p["port"] not in drop]
+    parsed["open_ports"] = [p for p in parsed.get("open_ports") or [] if p not in drop]
+    parsed["decoy_count"] = len(drop)
+    note = (f"{len(drop)} open ports ({min(drop)} to {max(drop)}) all gave the same answer or "
+            f"none, which looks like a decoy; they are left out, so check there by hand if "
+            f"nothing else leads anywhere")
+    parsed["scope_note"] = "; ".join(x for x in (parsed.get("scope_note"), note) if x)
+    return parsed
+
+
 def annotate_fuzz_result(parsed: dict) -> dict:
     """
     Attach the empty/partial note at PARSE time rather than during compaction.
@@ -609,7 +723,9 @@ def annotate_fuzz_result(parsed: dict) -> dict:
         # the output" would send the reader in exactly the wrong direction.
         parsed["result"] = parsed["parse_warning"]
     elif parsed.get("partial"):
-        parsed["result"] = PARTIAL_SCAN_NOTE
+        parsed["result"] = parsed.get("partial_reason") or PARTIAL_SCAN_NOTE
+    elif parsed.get("same_answer"):
+        parsed["result"] = parsed["same_answer"]
     elif not parsed.get("results"):
         # An empty vhost fuzz is the common case, not a warning sign, and the
         # directory note (paths, dying machines, WordPress logins) is wrong
@@ -1339,7 +1455,7 @@ _CAPTURE_WRAPPER = re.compile(r"^### (?:COMMAND:|EXIT:|---).*$", re.MULTILINE)
 # Control characters except tab and newline, plus the marks that reverse text
 # direction. Printed raw, these can clear the screen, set the window title or
 # make a line read as something else.
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def visible(value):

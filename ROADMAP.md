@@ -298,6 +298,12 @@ stay that way until a box gives them something to do.
 - WhatWeb kept on the allowlisted host, forged SSH usernames no longer fool the
   hunt, and Ctrl+C or a full disk no longer loses the session.
 
+## v1.6.6 - third sandbox round (shipped)
+
+- Sites that answer "found" to everything, scans that lose requests and boxes
+  with every port open are recognised and reported as what they are. An API
+  failure keeps the session's results. `ship.sh` ignores older zips.
+
 ## Next
 
 - UDP: SNMP (161) at least. Nothing here looks at UDP yet.
