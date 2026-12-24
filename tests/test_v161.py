@@ -157,6 +157,7 @@ class Lab:
         self.home, self.repo, self.remote = tmp / "home", tmp / "repo", tmp / "remote.git"
         (self.home / "Downloads").mkdir(parents=True)
         self.env = {**os.environ, "HOME": str(self.home), "SHIP_YES": "1",
+                    "SHIP_SHARE": str(tmp / "share"),
                     "GIT_CONFIG_GLOBAL": str(self.home / ".gitconfig"),
                     "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
         (self.home / ".gitconfig").write_text(
@@ -290,3 +291,21 @@ def test_ship_spots_an_empty_download(lab):
     (lab.home / "Downloads" / "ai-recon-agent-v1.1.0.zip").write_text("")
     code, out = lab.ship()
     assert code == 1 and "empty" in out and lab.untouched()
+
+
+@needs_tools
+def test_ship_takes_a_zip_from_the_shared_folder_and_leaves_it_there(lab, tmp_path):
+    kept = tmp_path / "share" / "RELEASES" / "ai-recon-agent-v1.1.0.zip"
+    kept.parent.mkdir(parents=True)
+    shutil.move(lab.zip(), kept)
+    code, out = lab.ship()
+    assert code == 0, out
+    assert "v1.1.0 is on GitHub" in out and kept.exists()
+
+
+def test_no_test_runs_ship_against_the_real_shared_folder():
+    """v1.10.7: one did, found the real release there, and tested it forever."""
+    for f in (ROOT / "tests").glob("test_*.py"):
+        body = f.read_text(encoding="utf-8")
+        if '"ship.sh")' in body and "subprocess" in body and "HOME" in body:
+            assert '"SHIP_SHARE"' in body, f.name

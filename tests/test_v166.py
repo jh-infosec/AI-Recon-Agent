@@ -216,7 +216,8 @@ def shop(tmp_path):
             for name in extra:
                 z.writestr(name, "planted\n")
         r = subprocess.run(["bash", str(repo / "ship.sh")], input="n\n", text=True,
-                           capture_output=True, env={**os.environ, "HOME": str(tmp_path)})
+                           capture_output=True, env={**os.environ, "HOME": str(tmp_path),
+                                                      "SHIP_SHARE": str(tmp_path / "share")})
         return r.stdout + r.stderr
     return repo, ship
 

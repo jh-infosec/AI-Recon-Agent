@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.10.7] - 2026-12-24 - the tests no longer ship the real release
+
+Fixed: **with a VMware shared folder set up, `ship.sh` could fill the memory and close the desktop.** Its tests run it in a throwaway folder, but it still looked in the real shared folder. It found the real release there and tested that, which ran `ship.sh` again, and so on. The tests now never look outside their own folder.
+
+Fixed: `ship.sh` no longer deletes the release zip from the shared folder after a push, only the copy in Downloads.
+
+Fixed: keys pressed while the tests run no longer count as an answer to "push this?".
+
+## [1.10.6] - 2026-12-24 - MIT licence
+
+Added: an MIT licence, so anyone can use, change and share this for free.
+
+No code changes.
+
+## [1.10.5] - 2026-12-24 - a new README
+
+Changed: the README has a banner, a recorded demo, screenshots of real output and short sections. It used to say v1.4.2 at the top.
+
+The banner is a 3D scene made for this project: a globe of 65,535 dots, one for each port, above a dial engraved with port numbers. The open ports, and the three marked as not checked, are from a real Kenobi run. Red is the attacker's side, blue the defender's, violet both, and amber always means "nobody looked". People who turn animation off get a still picture.
+
+Changed: the long details moved from the README into guides in `docs/`, word for word.
+
+No code changes.
+
 ## [1.10.1] - 2026-12-23 - a rejected key no longer forgets your last scan
 
 Fixed: **a session that failed at the start wiped the memory of the one before it.** A rejected API key was enough. The reports were safe, but the next scan no longer knew what had been finished and could do it again at your cost. A session where nothing ran is now not saved at all.

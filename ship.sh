@@ -12,6 +12,7 @@
 
 set -u
 BRANCH="origin/claude/release"
+SHARE="${SHIP_SHARE-/mnt/hgfs}"   # the VMware shared folder; the tests point this elsewhere
 PRIVATE='^(config/targets\.yaml|targets\.yaml|reports/[^/]+\.[a-z]+|state/[^/]+/.+|logs/.+|rules/.+|\.env.*|wordlists/generated/.+)$'
 
 say()  { printf '\n[ship] %s\n' "$*"; }
@@ -25,7 +26,7 @@ undo() {
 }
 
 newest_zip() {
-    find "$HOME/Downloads" /mnt/hgfs -maxdepth 2 -name 'ai-recon-agent-v*.zip' \
+    find "$HOME/Downloads" "$SHARE" -maxdepth 2 -name 'ai-recon-agent-v*.zip' \
         -printf '%f\t%p\n' 2>/dev/null | sort -V | tail -1 | cut -f2
 }
 
@@ -76,7 +77,7 @@ $dirty"
         || stop "GitHub and this folder have both changed. Ask Claude before going on."
     BEFORE=$(git rev-parse HEAD)
 
-    local zip="${1:-}" from_branch="" v
+    local zip="${1:-}" v
     if [ -z "$zip" ]; then
         zip=$(newest_zip)
         # A zip left over from an earlier release is not news, and one that was
@@ -99,7 +100,6 @@ $dirty"
         unzip -qo "$zip" -d . || undo "Unzipping failed."
     elif [ -n "$(git log "HEAD..$BRANCH" --oneline 2>/dev/null)" ]; then
         say "Installing from $BRANCH"
-        from_branch=1
         git merge -q --ff-only "$BRANCH" || undo "$BRANCH does not follow on from main."
     else
         stop "nothing new: no ai-recon-agent zip in ~/Downloads and nothing on $BRANCH."
@@ -124,7 +124,7 @@ $dirty"
         python3 -m pip install -q -r requirements.txt -r requirements-dev.txt \
             || undo "pip install failed (is .venv set up?)."
     fi
-    say "Running lint and tests"
+    say "Running lint and tests (about a minute, and it prints nothing until the end)"
     if command -v ruff >/dev/null; then ruff check -q . || undo "Lint failed."; fi
     python3 -m pytest -q 2>&1 | tail -15
     [ "${PIPESTATUS[0]}" -eq 0 ] || undo "Tests failed. Send Claude the lines above."
@@ -135,6 +135,8 @@ $dirty"
     git diff --cached --stat "$BEFORE" | tail -30
     if [ "${SHIP_YES:-}" != 1 ]; then
         local answer=""
+        # Keys pressed while the tests ran are not an answer.
+        [ -t 0 ] && read -r -t 0.2 -n 10000 _
         read -rp $'\n[ship] Commit, tag and push this? [y/N] ' answer
         case "$answer" in y|Y|yes) ;; *) undo "You said no." ;; esac
     fi
@@ -147,7 +149,8 @@ $dirty"
         git tag -d "$version" >/dev/null
         undo "The push was refused (an expired GitHub token looks like this)."
     fi
-    [ -z "$from_branch" ] && [ -w "$zip" ] && rm -f "$zip"
+    # The copy in Downloads is done with. One in the shared folder is your archive.
+    case "$zip" in "$HOME/Downloads/"*) [ -w "$zip" ] && rm -f "$zip" ;; esac
     say "$version is on GitHub."
     watch_ci
 }
