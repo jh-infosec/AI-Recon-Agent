@@ -1015,7 +1015,7 @@ def hostnames_in(text: str, limit: int = 20) -> list:
     page also names a dozen CDNs, and none of those is a site on this box.
     """
     found = []
-    for m in _HOST_IN_TEXT.finditer(text or ""):
+    for m in _HOST_IN_TEXT.finditer(re.sub(r"(?i)%(?=2f|3a|40|22|27|3d)..", " ", text or "")):
         name = m.group(1).lower()
         if name.endswith(LAB_SUFFIXES) and is_vhost_candidate(name) and name not in found:
             found.append(name)
@@ -1393,22 +1393,42 @@ def render_html(tool_name: str, parsed: dict) -> str:
 # --------------------------------------------------------------------------- #
 # HTML
 # --------------------------------------------------------------------------- #
-_RE_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-_RE_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
-_RE_FORM = re.compile(r"<form\b(.*?)>(.*?)</form>", re.IGNORECASE | re.DOTALL)
-_RE_ATTR = re.compile(r"""(\w[\w:-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)""")
-_RE_INPUT = re.compile(r"<input\b([^>]*)>", re.IGNORECASE)
-_RE_LINK = re.compile(r"""<a\b[^>]*href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
-_RE_SCRIPT_SRC = re.compile(r"""<script\b[^>]*src\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
-_RE_GENERATOR = re.compile(
-    r"""<meta\b[^>]*name\s*=\s*["']generator["'][^>]*content\s*=\s*["']([^"']*)["']""",
-    re.IGNORECASE,
-)
+# Every pattern here has to take time in step with the size of the page. Until
+# v1.13.1 they looked ahead for a ">" or "</form>" from every "<", and a page of
+# 400,000 characters of "<a <a <a" held the tool for hours: a pattern can't be
+# interrupted, so no deadline helped. Stopping at the next "<" is what fixes it.
+_RE_TAG = re.compile(r"<([a-z]{1,10})\b([^<>]{0,6000})", re.IGNORECASE)
+_RE_CLOSE = re.compile(r"</(title|form)\s{0,20}>", re.IGNORECASE)
+_RE_ATTR = re.compile(r"""(?<![\w:-])(\w[\w:-]*)(?:\s{0,50}=\s{0,50}("[^"]*"|'[^']*'|[^\s"'>]+))""")
+
+
+def tags(html: str, *names: str) -> list:
+    """[(name, attributes, start, end)] of the opening tags asked for, in order. Closed or not."""
+    return [(m[1].lower(), _attrs(m[2]), m.start(), m.end())
+            for m in _RE_TAG.finditer(html or "") if m[1].lower() in names]
 
 
 def _attrs(text: str) -> dict:
-    """Attributes of one tag, quoted or not."""
-    return {k: v.strip("\"'") for k, v in _RE_ATTR.findall(text)}
+    """Attributes of one tag, quoted or not. The first of a pair counts, as in a browser."""
+    out: dict = {}
+    for k, v in _RE_ATTR.findall(text):
+        out.setdefault(k.lower(), v[1:-1] if v[:1] in ("'", '"') else v)
+    return out
+
+
+def _comments(html: str, limit: int) -> list:
+    out, at = [], 0
+    while len(out) < limit and (at := html.find("<!--", at)) >= 0:
+        end = html.find("-->", at + 4)
+        if end < 0:
+            break
+        text = re.sub(r"\s+", " ", html[at + 4:end][:5000]).strip()
+        # Conditional comments and licence blocks are boilerplate; a developer
+        # note or a stray credential is not.
+        if text and not text.lower().startswith(("[if", "[endif")):
+            out.append(text[:300])
+        at = end + 3
+    return out
 
 
 def parse_html(html: str) -> dict:
@@ -1438,49 +1458,50 @@ def parse_html(html: str) -> dict:
     if not html:
         return out
 
-    if m := _RE_TITLE.search(html):
-        out["title"] = re.sub(r"\s+", " ", m.group(1)).strip()[:200]
-    if m := _RE_GENERATOR.search(html):
-        out["generator"] = m.group(1).strip()[:120]
+    found = tags(html, "title", "meta", "form", "input", "textarea", "select", "a", "script")
+    closed = [(m[1].lower(), m.start()) for m in _RE_CLOSE.finditer(html)]
+    for name, a, _, end in found:
+        if name == "title" and out["title"] is None:
+            stop = next((at for what, at in closed if what == "title" and at >= end), None)
+            if stop is not None:
+                out["title"] = re.sub(r"\s+", " ", html[end:stop][:5000].lstrip(">")).strip()[:200]
+            else:
+                out["title"] = ""               # never closed: don't look for the end again
+        elif name == "meta" and a.get("name", "").lower() == "generator" and not out["generator"]:
+            out["generator"] = a.get("content", "").strip()[:120] or None
+    out["title"] = out["title"] or None
+    out["comments"] = _comments(html, 30)
 
-    for c in _RE_COMMENT.findall(html):
-        text = re.sub(r"\s+", " ", c).strip()
-        # Conditional comments and licence blocks are boilerplate; a developer
-        # note or a stray credential is not.
-        if text and not text.lower().startswith(("[if", "[endif")):
-            out["comments"].append(text[:300])
-
-    for attrs, body in _RE_FORM.findall(html):
-        a = _attrs(attrs)
-        fields = []
-        for raw in _RE_INPUT.findall(body):
-            ia = _attrs(raw)
-            name = ia.get("name") or ia.get("id")
-            if name:
-                fields.append({"name": name, "type": ia.get("type", "text")})
-        out["forms"].append(
-            {
-                "action": a.get("action", ""),
-                "method": (a.get("method") or "get").lower(),
-                "enctype": a.get("enctype", ""),
-                "fields": fields,
-            }
-        )
+    # A form's fields are those up to its end, or up to the next form.
+    ends = [at for what, at in closed if what == "form"]
+    form, until, e = None, 0, 0
+    for name, a, start, _ in found:
+        if name == "form":
+            while e < len(ends) and ends[e] < start:
+                e += 1
+            until = ends[e] if e < len(ends) else len(html)
+            form = {"action": a.get("action", ""), "method": (a.get("method") or "get").lower(),
+                    "enctype": a.get("enctype", ""), "fields": []}
+            out["forms"].append(form)
+        elif name in ("input", "textarea", "select") and form is not None and start < until:
+            field = a.get("name") or a.get("id")
+            if field and len(form["fields"]) < 100:
+                form["fields"].append({"name": field, "type": a.get("type", "text") if name == "input" else name})
 
     seen = set()
-    for href in _RE_LINK.findall(html):
-        h = href.strip()
+    for name, a, _, _ in found:
+        h = a.get("href", "").strip() if name == "a" else ""
         if h and not h.startswith(("#", "javascript:", "mailto:")) and h not in seen:
             seen.add(h)
             out["links"].append(h[:200])
 
-    out["scripts"] = list(dict.fromkeys(s.strip()[:200] for s in _RE_SCRIPT_SRC.findall(html)))
+    out["scripts"] = list(dict.fromkeys(a["src"].strip()[:200] for name, a, _, _ in found
+                                        if name == "script" and a.get("src")))
 
     out["endpoints"] = [x for x in endpoints_in(html)
                         if x not in seen and x not in out["scripts"]]
 
     # Cap everything; a page can be enormous and the report keeps the raw body.
-    out["comments"] = out["comments"][:30]
     out["links"] = out["links"][:60]
     out["scripts"] = out["scripts"][:30]
     out["forms"] = out["forms"][:15]

@@ -38,6 +38,7 @@ import ipaddress
 import re
 import socket
 import sys
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -368,6 +369,51 @@ def validate_url_path(path: str) -> str:
     if len(raw) > 512:
         raise NotAuthorizedError("Path is unreasonably long (>512 chars).")
     return raw
+
+
+# Words in an address that say opening it does something. Badly written sites
+# delete and log out on a plain GET, and this project changes nothing on a target.
+# These count anywhere in the address (deleteUser, doDelete, wipeall) ...
+_UNDOES = re.compile(r"delet|destroy|(?<![a-z])wip(?:e|ing)|remov|truncat|purg|uninstall|unsubscrib|log[_-]?out|log[_-]?off|sign[_-]?out|"
+                     r"sign[_-]?off|shut[_-]?down|reboot|terminat|unlink|deactivat|factory|drop[_-]?(?:table|db|database|all)")
+# ... these at the start of a word (resetDb, but not preset) ...
+_STARTS = ("eras", "reset", "revok", "restor", "rollback", "cleanup")
+# ... and these only as the whole word (/run, but not /runners).
+_WHOLE = frozenset(("del rm drop stop restart disable enable install cancel approve reject activate exec execute run cmd "
+                    "clear flush kill ban unban upgrade migrate vote").split())
+# After ?action= and the like, any verb is an order.
+_ORDER = frozenset("action act do op operation cmd command task func function method event".split())
+_VERBS = frozenset("add create update save send set move rename upload import publish edit insert submit transfer buy pay "
+                   "register".split())
+
+
+def _words(text: str) -> list:
+    """deleteUser.php?id=1 as delete, user, php, id."""
+    return re.findall(r"[a-z]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).lower())
+
+
+def undoes_something(path: str) -> bool:
+    """True for an address that says it deletes, logs out or shuts down. No tool opens one of these."""
+    text = path
+    for _ in range(3):                       # %64elete, and %2564elete behind a proxy
+        text = urllib.parse.unquote(text)
+    if re.search(r"\.(?:js|css|map)$", text.partition("?")[0], re.I):
+        return False                         # a script file only describes it
+    return bool(_UNDOES.search(text.lower()))
+
+
+def changes_something(path: str) -> bool:
+    """The wider list, for the crawler: it opens links nobody chose, so when in doubt it lists them instead."""
+    if undoes_something(path):
+        return True
+    text = urllib.parse.unquote(path)
+    where, _, query = text.partition("?")
+    if re.search(r"\.(?:js|css|map)$", where, re.I):
+        return False
+    if any(w in _WHOLE or w.startswith(_STARTS) for w in _words(text)):
+        return True
+    return any(k.lower() in _ORDER and set(_words(v)) & _VERBS
+               for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True))
 
 
 def validate_extensions(extensions: str) -> str:

@@ -96,6 +96,8 @@ class CallLog:
                 ports = parsed.get("open_ports") or []
                 return (f"it found {len(ports)} open port(s): {ports}" if ports
                         else "it found NO open ports")
+            if "pages" in parsed:
+                return f"it read {len(parsed.get('pages') or [])} page(s)"
             if "results" in parsed:
                 n = parsed.get("count", len(parsed.get("results") or []))
                 return f"it found {n} result(s)"

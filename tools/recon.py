@@ -50,6 +50,7 @@ from safety import (
     NotAuthorizedError,
     assert_authorized,
     resolve_wordlist,
+    undoes_something,
     url_host,
     validate_extensions,
     validate_host_format,
@@ -245,7 +246,7 @@ def run_nmap(target: str, ports: str = "all") -> dict:
     ports = validate_ports(ports)
     if ports in ("1-65535", "0-65535"):
         ports = "all"
-    detail = ["-sV", "-sC", "-Pn"]
+    detail = ["-sV", "-sC", "-Pn", "-n"]
     if ports == "all":
         result = _nmap_all(target, detail)
         parsers.fold_decoys(result["parsed"])
@@ -290,7 +291,7 @@ def _nmap_all(target: str, detail: list) -> dict:
         if usable:
             # Version-scanning 1000 pretend services with scripts ran past ten
             # minutes in the sandbox and came back with nothing.
-            second = _nmap(["-sV", "-Pn", "--top-ports", "100"], target, 300)
+            second = _nmap(["-sV", "-Pn", "-n", "--top-ports", "100"], target, 300)
             if second["timed_out"] or not second["parsed"].get("hosts"):
                 second["parsed"] = {**sweep["parsed"], "hosts": [
                     {**h, "ports": [p for p in h.get("ports", [])
@@ -762,6 +763,10 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
                 f"refused redirect to '{host}', which is not the authorized target",
                 headers, fp,
             )
+        again = urllib.parse.urlparse(newurl)
+        if undoes_something(f"{again.path}?{again.query}"):
+            raise urllib.error.HTTPError(
+                newurl, code, "refused a redirect to an address that looks like it changes something", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -805,6 +810,9 @@ def read_page(target: str, port: int, https: bool, path: str, vhost: str = "",
     """One GET, as fetch_page and crawl.py both need it: status, headers, url and body, or error."""
     assert_authorized(target)
     port, vhost, path = validate_web_port(port), validate_vhost(vhost), validate_url_path(path)
+    if undoes_something(path):
+        return {"error": f"Not opened: {path[:200]} looks like it deletes or changes something, and this tool "
+                         f"changes nothing on a target. Tell the student it is there.", "timed_out": False}
     url = f"{'https' if https else 'http'}://{url_host(target)}:{port}{path}"
 
     # Certificate verification is deliberately off. Lab boxes serve self-signed

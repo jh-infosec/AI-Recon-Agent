@@ -461,7 +461,7 @@ def highlights(tool_name: str, parsed: dict) -> list:
 
     elif tool_name == "run_crawl":
         pages = parsed.get("pages") or []
-        out.append(f"{len(pages)} pages read by following links"
+        out.append(f"{len(pages)} page{'' if len(pages) == 1 else 's'} read by following links"
                    + (f" ({parsed['stopped']})" if parsed.get("stopped") else ""))
         for path, names in list((parsed.get("parameters") or {}).items())[:6]:
             out.append(f"parameters: {path} takes {', '.join(names)}")

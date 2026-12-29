@@ -28,12 +28,12 @@ from tools import recon
 SITE = {
     "/": "<title>Shop</title><a href='/x7-invoices'>i</a> <a href=list.php?cat=1>c</a> <a href='/logout'>o</a>"
          "<a href='/admin/delete?id=3'>d</a><a href='http://10.99.99.99/x'>e</a><a href='//evil.example/'>e</a>"
-         "<a href='../../etc/passwd'>t</a><a href='/undeletable'>u</a><script src='/app.js'></script><img src='/a.png'>",
+         "<a href='../../etc/passwd'>t</a><a href='/runners'>u</a><a href='/deleteUser.php?id=1'>x</a><a href='/bye'>b</a><script src='/app.js'></script><img src='/a.png'>",
     "/robots.txt": "User-agent: *\nDisallow: /old-kitchen/\n",
     "/x7-invoices": "<a href='/y?page=1&amp;sort=up'>n</a><a href='/files/backup.zip'>b</a>",
     "/y": "<form action='/pay' method=post><input name=card></form>",
     "/app.js": "fetch('/api/v3/kettles')",
-    "/api/v3/kettles": "[]", "/old-kitchen/": "<title>\x1b[2Jold</title>", "/undeletable": "fine",
+    "/api/v3/kettles": "[]", "/old-kitchen/": "<title>\x1b[2Jold</title>", "/runners": "fine",
     "/list.php": "".join(f"<a href='/item/{i}'>x</a>" for i in range(300)),
 }
 
@@ -79,9 +79,9 @@ def test_it_goes_where_the_links_go_and_nowhere_else(site):
     r = crawl.crawl("127.0.0.1", port)
     p = r["parsed"]
     paths = {x["path"] for x in p["pages"]}
-    assert {"/x7-invoices", "/y?page=1&sort=up", "/api/v3/kettles", "/old-kitchen/", "/undeletable"} <= paths
+    assert {"/x7-invoices", "/y?page=1&sort=up", "/api/v3/kettles", "/old-kitchen/", "/runners"} <= paths
     asked = {path for _, _, path in seen}
-    assert not asked & {"/logout", "/admin/delete?id=3", "/files/backup.zip", "/a.png"}
+    assert not asked & {"/pay", "/deleteUser.php", "/deleteUser.php?id=1", "/logout", "/admin/delete?id=3", "/files/backup.zip", "/a.png"}
     assert "/logout" in p["not_opened"] and "/admin/delete?id=3" in p["not_opened"]
     assert p["files"] == ["/files/backup.zip"]
     assert p["other_hosts"] == ["http://10.99.99.99", "http://evil.example"]
@@ -192,6 +192,7 @@ def test_only_a_product_and_version_can_be_sent(bad, monkeypatch):
 @pytest.fixture
 def nvd(monkeypatch):
     vulns._cache.clear()
+    monkeypatch.setattr(vulns, "_offline", [0.0])
     asked = []
 
     def answer(reply):
@@ -225,6 +226,7 @@ def test_no_answer_is_not_no_vulnerabilities(nvd, error):
     r = vulns.lookup("apache:http_server:2.4.49")
     assert r["returncode"] == 1 and r["parsed"]["count"] is None and not r["parsed"]["answered"]
     assert console.highlights("known_vulns_lookup", r["parsed"])[0].startswith("!")
+    vulns._offline[0] = 0.0
     nvd({"totalResults": 0, "vulnerabilities": []})     # and a failure is not remembered
     assert vulns.lookup("apache:http_server:2.4.49")["parsed"]["answered"]
 

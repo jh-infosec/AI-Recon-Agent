@@ -354,6 +354,10 @@ stay that way until a box gives them something to do.
 
 - Add and remove boxes from the menu.
 
+## v1.13.1 - the crawler must not change anything (shipped)
+
+- Links that delete or log out are never opened. Hostile pages can't freeze it.
+
 ## Next
 
 - The first live run of `run_door_check`, `run_crawl` and `known_vulns_lookup`.

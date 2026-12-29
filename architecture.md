@@ -659,6 +659,14 @@ allowlisted target, a link elsewhere is a line in the report, and anything that
 looks like it changes state isn't opened. A GET can still delete something on a
 badly written site, and a word list can't catch every one of those.
 
+Which addresses count is decided in `safety.py` (v1.13.1). `undoes_something` is
+the short list no tool opens, redirects included. `changes_something` is wider
+and only for the crawler, which opens links nobody chose.
+
+Patterns that read a page must take time in step with its size (v1.13.1). A
+pattern can't be interrupted, so a deadline doesn't help. A test feeds each one a
+full-size page of the input it likes least.
+
 `vulns.py` (v1.12.0) downloads everything the NVD has on a product and compares
 the version ranges here, since asking for one exact version misses versions the
 NVD never listed. "Nobody answered" and "nothing known" are kept apart.

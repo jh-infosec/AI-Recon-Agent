@@ -321,7 +321,8 @@ def _enum_outcome(parsed: dict, result: dict) -> str:
         return "ok"
     # No results, or only the site root (see is_root_hit). A clean finish is "empty"; a timeout or error exit with
     # nothing to show is a scan that did not really run.
-    if result.get("timed_out") or result.get("returncode"):
+    # A result with nothing parsed never ran: the program or the wordlist is missing.
+    if result.get("timed_out") or result.get("returncode") or (result and not parsed):
         return "blocked"
     return "empty"
 
@@ -335,7 +336,8 @@ def _fingerprint_outcome(parsed: dict, result: dict) -> str:
     # the site has no fingerprint.
     if parsed.get("plugins"):
         return "ok"
-    if result.get("timed_out") or result.get("returncode"):
+    # A result with nothing parsed never ran: the program or the wordlist is missing.
+    if result.get("timed_out") or result.get("returncode") or (result and not parsed):
         return "blocked"
     return "empty"
 

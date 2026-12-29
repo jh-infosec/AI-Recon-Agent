@@ -78,7 +78,8 @@ helps to know what's in the box:
   it through the same wordlist gate as any other list.
 - **Crawler** - follows the site's own links and lists pages, forms and
   parameters no wordlist would find. One site only, GET only. It lists links that
-  look like they change something and doesn't open them.
+  look like they change something and doesn't open them. It judges by the words in
+  the link, so on a site you don't want touched, look before you crawl.
 - **Known vulnerabilities** - looks up the version nmap found in the US National
   Vulnerability Database. This is the one tool that uses the internet. It sends
   the product and version, never the target. A match still has to be checked, and

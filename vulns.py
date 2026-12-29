@@ -24,6 +24,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import parsers
+import safety
+
 URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NOTICE = "This product uses the NVD API but is not endorsed or certified by the NVD."
 TIMEOUT = 40
@@ -31,7 +34,7 @@ GAP = 6.5              # 5 requests in 30 seconds is the limit without a key
 MAX_REPLY = 40_000_000
 SHOWN = 12
 _PART = r"[a-z0-9][a-z0-9._+-]{0,60}"
-_CPE = re.compile(rf"^(?:cpe:/a:)?({_PART}):({_PART}):(\d[a-z0-9._+-]{{0,30}})(?::({_PART}))?$")
+_CPE = re.compile(rf"^(?:cpe:/a:)?({_PART}):({_PART}):(\d[a-z0-9._+-]{{0,60}})(?::({_PART}))?$")
 # nmap's name for it, and the NVD's.
 ALIASES = {
     ("igor_sysoev", "nginx"): ("f5", "nginx"), ("nginx", "nginx"): ("f5", "nginx"),
@@ -40,6 +43,19 @@ ALIASES = {
 }
 _cache: dict = {}
 _last = [0.0]
+_offline = [0.0]        # when the network last failed, so that ten lookups don't wait ten times
+
+
+def _listed() -> set:
+    try:
+        return {h.lower() for h in safety.load_allowlist()}
+    except safety.NotAuthorizedError:
+        return set()
+
+
+def _is_target(name: str) -> bool:
+    """An address or a lab hostname where a vendor or product should be."""
+    return bool(re.search(r"\d+\.\d+\.\d+\.\d+", name)) or name.endswith(parsers.LAB_SUFFIXES) or name in _listed()
 
 
 def split_cpe(text: str) -> tuple:
@@ -49,6 +65,12 @@ def split_cpe(text: str) -> tuple:
         raise ValueError("expected the cpe nmap reported, such as cpe:/a:apache:http_server:2.4.49, "
                          "or vendor:product:version")
     vendor, product, version, update = m[1], m[2], m[3], m[4] or ""
+    if _is_target(vendor) or _is_target(product) or version in _listed():
+        raise ValueError("that is the target, not a product. Nothing about the target is ever sent")
+    if "mariadb" in version:                 # nmap: cpe:/a:mysql:mysql:5.5.5-10.11.14-mariadb-0ubuntu0
+        vendor = product = "mariadb"
+        version = version.removeprefix("5.5.5-").partition("-")[0]
+    version = re.split(r"-\d*(?:ubuntu|debian|deb|\d+\+deb)", version)[0]
     if not update and (p := re.fullmatch(r"([\d.]+)(p\d+)", version)):   # OpenSSH 8.2p1
         version, update = p[1], p[2]
     vendor, product = ALIASES.get((vendor, product), (vendor, product))
@@ -159,6 +181,8 @@ def lookup(cpe: str) -> dict:
     parsed = {"product": name, "answered": False, "count": None, "known": [], "used_in_attacks": 0}
     error = ""
     try:
+        if _offline[0] and time.monotonic() - _offline[0] < 120:
+            raise ConnectionError("it could not be reached a moment ago")
         # Everything about the product, then the ranges are compared here. Asking
         # for one exact version only works for versions in the NVD's own list.
         reply = _get({"virtualMatchString": f"cpe:2.3:a:{vendor}:{product}", "resultsPerPage": 2000})
@@ -178,6 +202,8 @@ def lookup(cpe: str) -> dict:
         error = ("the NVD is limiting requests, try again in a minute" if e.code in (403, 429, 503)
                  else f"the NVD answered with an error ({e.code})")
     except (OSError, ValueError, RecursionError) as e:
+        if isinstance(e, OSError) and not isinstance(e, ConnectionError):
+            _offline[0] = time.monotonic()
         error = f"could not ask the NVD: {_text(e, 160)}"
     if error:
         parsed["meaning"] = "Nobody answered, so nothing is known either way."

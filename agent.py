@@ -469,7 +469,8 @@ TOOLS = [
             "what a discovered path actually is, rather than inferring it from the "
             "directory name - a listing says /panel exists, this says /panel posts "
             "a file upload to upload.php. Also the way to read robots.txt. "
-            "Read-only GET; no POST, no credentials."
+            "Read-only GET; no POST, no credentials. Never open an address that looks as if it "
+            "changes something: name it in the leads for the student instead."
         ),
         "input_schema": {
             "type": "object",

@@ -216,6 +216,8 @@ def _mysql(c: _Line, **_) -> dict:
     if body[:1] != b"\x0a" or b"\0" not in body:
         return {}
     version, rest = body[1:].split(b"\0", 1)
+    # MariaDB calls itself 5.5.5-10.11.14 for the sake of old clients. It is not 5.5.5.
+    version = version.removeprefix(b"5.5.5-")
     out = {"access": "info", "version": _clean(version, 80), "notes": []}
     if len(rest) >= 15 and not int.from_bytes(rest[13:15], "little") & 0x0800:
         out["notes"].append("it offers no encryption, so logins cross the network readable")

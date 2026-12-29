@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.13.1] - 2026-12-29 - the crawler must not change anything
+
+Update before you use `run_crawl` on a box. This came out of a full run against a practice box with real software on it (WordPress, DokuWiki, phpMyAdmin, MariaDB, a Docker image store) and one site written badly on purpose.
+
+Fixed: **the crawler could open links that delete things.** It skipped `/delete?id=1` but opened `/deleteUser.php?id=1`, `/doDelete` and `/panel?action=deleteAll`. On a site that deletes on a plain click, that deletes. These are now listed and never opened, by the crawler or by `fetch_page`, and a redirect can't lead there either. It goes by the words in the address, so a link that hides what it does can still get through. gobuster and ffuf also still ask for whatever names are in the wordlist.
+
+Fixed: **a hostile page could freeze the scan for hours**, in `fetch_page` too. Reading a page now takes under a second whatever is in it.
+
+Fixed: **a folder scan that never ran could pass as clean.** With the wordlist missing, the report said the site had nothing more to find.
+
+Fixed: the vulnerability lookup could be asked about the target's own address, which would have sent it to the NVD. Refused now.
+
+Fixed: MariaDB was looked up as MySQL 5.5.5, which would have brought back bugs it doesn't have.
+
+Fixed: on sites with many scripts the crawler ran out of pages before it reached the real ones. It reads pages first and at most 12 scripts.
+
+Fixed: nmap no longer asks your DNS server about the target. With no internet, the vulnerability lookup gives up once and not once per service.
+
 ## [1.13.0] - 2026-12-29 - add a box without opening a file
 
 Added: **press `a` in the menu to add a box.** Type its IP, pick TryHackMe, Hack The Box or your own lab, give it a name if you like, and confirm it's yours to scan. You can also type the IP straight at the menu. If the list is empty, "Scan a box" asks for one and carries on to the scan.
