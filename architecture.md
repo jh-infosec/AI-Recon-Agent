@@ -51,14 +51,16 @@ Every network-touching wrapper in `tools/recon.py` calls
 `safety.assert_authorized` before anything else. A target absent from
 `config/targets.yaml` produces a refusal, not a default.
 
-The allowlist is a file edited by hand, once per session, with a platform tag
-and a note. There is no auto-detect path and there must never be one, because
+The allowlist is filled in by a person, once per session, with a platform tag
+and a note: in the menu since v1.13.0, or in the file. There is no auto-detect path and there must never be one, because
 that convenience is precisely what would make it easy to point this at
 something you are not authorised to touch. The friction is the feature.
 
 `searchsploit_lookup` is the one wrapper that does not call the gate, because
-it queries a local database and never leaves the machine. This is the only
-exception and it is stated here rather than left for a reader to find.
+it queries a local database and never leaves the machine. `known_vulns_lookup`
+(v1.12.0) is the other: it does use the internet, but it talks to the NVD and
+never to a target, and only a product name and version can be sent. These are the
+only exceptions and they are stated here rather than left for a reader to find.
 
 ### The gate validates the destination, not every argument
 
@@ -645,6 +647,22 @@ connection is handed out and joined to the allowlisted address. It fails
 closed. Any future tool that can be told where to go next by a server belongs
 in it.
 
+`doors.py` (v1.11.0) is one function and a table of protocols, not a tool per
+service, because the answer has the same shape every time: open, wants a login,
+turned away, or can't tell. "Can't tell" passes the coverage check but is never
+a finding. Each connection has one deadline for everything, since a timeout per
+read is no limit against a server that keeps sending a little.
+
+`crawl.py` (v1.12.0) is ours and not a wrapper around a crawler, so the rules
+that matter can't be switched off by a flag: every address is built from the
+allowlisted target, a link elsewhere is a line in the report, and anything that
+looks like it changes state isn't opened. A GET can still delete something on a
+badly written site, and a word list can't catch every one of those.
+
+`vulns.py` (v1.12.0) downloads everything the NVD has on a product and compares
+the version ranges here, since asking for one exact version misses versions the
+NVD never listed. "Nobody answered" and "nothing known" are kept apart.
+
 Other systems (v1.8.2). `doctor.py` is imported before the packages in
 requirements.txt, because a machine without them is the one that needs it, so
 it may only use the standard library and modules that do the same. Wordlist
@@ -769,10 +787,17 @@ before its own login so that login is never analysed (v1.4.0).
 
 A front door, not a second way in (v1.10.0). The menu only runs the same scripts
 with the same arguments a person would type, so every check they make still
-applies. It opens the allowlist in an editor and never writes an entry, because
-typing it is the point (see safety.py). The key lives in the menu's own
+applies. The key lives in the menu's own
 environment and ends with it. Network hints come from local settings only and
 send nothing to the target.
+
+Until v1.13.0 the menu only opened the allowlist in an editor. That caught
+nothing except YAML mistakes. What matters is that a person types the address
+and says it's theirs, and that is still so: `targets.py` takes one typed lab
+address and a yes. It suggests nothing, refuses ranges, public addresses and
+website names, and only `menu.py` may import it, which a test checks. It edits
+the text around your comments, reads the result back before saving, and leaves
+the file alone if the two don't match.
 
 ### foothold.sh and privesc.py
 
@@ -801,7 +826,7 @@ HTML with shared styling and severity badges.
 
 ### config/targets.yaml
 
-The authorised-target allowlist. Edited per session, by hand, on purpose.
+The authorised-target allowlist. Filled in per session, by a person, on purpose.
 
 ### samples/
 

@@ -105,6 +105,10 @@ def parse_nmap_xml(xml_text: str) -> dict:
                 "tunnel": svc.get("tunnel") if svc is not None else None,
                 "scripts": scripts,
             }
+            cpe = next((c.text for c in svc.findall("cpe") if (c.text or "").startswith("cpe:/a:")), "") \
+                if svc is not None else ""
+            if cpe:
+                prec["cpe"] = cpe[:120]
             # nmap prints "mysql?" when nothing identified the service and the
             # name is only what usually runs on that port. The XML says so in
             # `method`, which was being ignored, so a guess read as a fact.
@@ -1392,7 +1396,7 @@ def render_html(tool_name: str, parsed: dict) -> str:
 _RE_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _RE_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
 _RE_FORM = re.compile(r"<form\b(.*?)>(.*?)</form>", re.IGNORECASE | re.DOTALL)
-_RE_ATTR = re.compile(r"""(\w[\w:-]*)\s*=\s*["']([^"']*)["']""")
+_RE_ATTR = re.compile(r"""(\w[\w:-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)""")
 _RE_INPUT = re.compile(r"<input\b([^>]*)>", re.IGNORECASE)
 _RE_LINK = re.compile(r"""<a\b[^>]*href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _RE_SCRIPT_SRC = re.compile(r"""<script\b[^>]*src\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
@@ -1400,6 +1404,11 @@ _RE_GENERATOR = re.compile(
     r"""<meta\b[^>]*name\s*=\s*["']generator["'][^>]*content\s*=\s*["']([^"']*)["']""",
     re.IGNORECASE,
 )
+
+
+def _attrs(text: str) -> dict:
+    """Attributes of one tag, quoted or not."""
+    return {k: v.strip("\"'") for k, v in _RE_ATTR.findall(text)}
 
 
 def parse_html(html: str) -> dict:
@@ -1442,10 +1451,10 @@ def parse_html(html: str) -> dict:
             out["comments"].append(text[:300])
 
     for attrs, body in _RE_FORM.findall(html):
-        a = dict(_RE_ATTR.findall(attrs))
+        a = _attrs(attrs)
         fields = []
         for raw in _RE_INPUT.findall(body):
-            ia = dict(_RE_ATTR.findall(raw))
+            ia = _attrs(raw)
             name = ia.get("name") or ia.get("id")
             if name:
                 fields.append({"name": name, "type": ia.get("type", "text")})

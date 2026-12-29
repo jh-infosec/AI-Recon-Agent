@@ -22,6 +22,7 @@ why it matters, how to fix it and what to study, and leaves the how to you.
 
 If sudo wants a password you know, run `sudo -l` yourself and paste the output at
 the end of the file. Anything that couldn't be checked is listed as not checked.
+It also spots the anacron package that shipped with a backdoor (CVE-2026-159651).
 It skips library and test folders when it looks for passwords and keys.
 Only use it where you're allowed to test, and check the rules before using it in
 an exam.

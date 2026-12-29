@@ -6,8 +6,8 @@ command. It asks, then runs the same scripts you could run by hand, and shows
 the command so you can learn it.
 
 What it never does, on purpose:
-  - Add a target. It opens the allowlist in your editor and you type it. See
-    safety.py for why that step stays manual.
+  - Add a target by itself. You type the address, say what it is and confirm
+    it is yours to scan. Nothing is detected or suggested. See safety.py for why.
   - Save the API key. You type it hidden, and it is gone when the menu closes.
   - Spend money without a yes. Every choice that calls the API says so first.
 """
@@ -15,6 +15,7 @@ What it never does, on purpose:
 import argparse
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import shlex
@@ -24,13 +25,14 @@ import socket
 import subprocess
 import sys
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import apiclient
 import console
 import paths
 import safety
+import targets
 from parsers import visible
 from version import __version__
 
@@ -57,8 +59,8 @@ def yes(question: str) -> bool:
     return ask(f"{question} [y/N]").lower() in ("y", "yes")
 
 
-def choose(title: str, options: list, extra: dict | None = None):
-    """A numbered list. Returns the index, or the letter of one of `extra`."""
+def choose(title: str, options: list, extra: dict | None = None, also=None):
+    """A numbered list. Returns the index, the letter of one of `extra`, or text `also` accepts."""
     extra = extra or {}
     print("\n" + console.heading(title))
     for n, text in enumerate(options, 1):
@@ -73,6 +75,8 @@ def choose(title: str, options: list, extra: dict | None = None):
             return a
         if a.isdigit() and 1 <= int(a) <= len(options):
             return int(a) - 1
+        if also and also(a):
+            return a
         print(console.note("Type one of the choices shown."))
 
 
@@ -190,6 +194,79 @@ def allowed() -> tuple:
         return {}, str(e)
 
 
+PLATFORMS = (("thm", "TryHackMe"), ("htb", "Hack The Box"), ("homelab", "My own lab"))
+
+
+def is_address(text: str) -> bool:
+    """Typed at a menu, an IP means "this box". A name could be a typo, so only an IP."""
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
+
+
+def add_box(typed: str = "") -> str:
+    """Ask for one box and put it on the list. Returns its address, or "" if nothing was added."""
+    hosts, problem = allowed()
+    if problem and not hosts:
+        print(console.warn(problem))
+        edit_targets()
+        return ""
+    while True:
+        host = typed or ask("The box's IP address (Enter to go back):")
+        typed = ""
+        if not host:
+            raise Back
+        try:
+            host = targets.check_host(host)
+            break
+        except targets.CantEdit as e:
+            print(console.warn(str(e)))
+    if host in hosts:
+        print(console.note(f"{host} is already on the list."))
+        return host
+    platform, where = PLATFORMS[choose(f"Where is {host} from?", [name for _, name in PLATFORMS])]
+    name = ask("Its name, so you know it later (Enter to skip):")
+    if not yes(f"Did you {'build or own' if platform == 'homelab' else 'start'} {host} yourself, "
+               f"and may you scan it?"):
+        print(console.note("Not added."))
+        return ""
+    try:
+        targets.add(host, platform, f"{name or where + ' box'}, added {date.today().isoformat()}")
+        if host not in allowed()[0]:
+            raise targets.CantEdit("It was saved but can't be read back. Look at the file in the editor.")
+        print(console.finding(f"Added {host}."))
+        old = [h for h, d in hosts.items() if d["platform"] in ("thm", "htb")]
+        if old and platform != "homelab":
+            print(f"\nStill on the list: {', '.join(old)}. When a box stops, its address goes to someone else.")
+            if yes("Are you done with " + ("it" if len(old) == 1 else "all of those") + "? Yes takes "
+                   + ("it" if len(old) == 1 else "them") + " off the list."):
+                targets.remove(old)
+                print(console.note("Taken off."))
+    except targets.CantEdit as e:
+        print(console.warn(str(e)))
+    return host if host in allowed()[0] else ""
+
+
+def remove_box() -> None:
+    hosts, _ = allowed()
+    names = list(hosts)
+    if not names:
+        print(console.note("The list is empty."))
+        return
+    host = names[choose("Take which box off the list?", [box_line(h, hosts[h]) for h in names])]
+    try:
+        targets.remove([host])
+        print(console.finding(f"{host} is off the list."))
+    except targets.CantEdit as e:
+        print(console.warn(str(e)))
+
+
+def box_line(host: str, d: dict) -> str:
+    return f"{host}  ({d['platform']}) {visible(str(d['note'] or ''))[:60]}"
+
+
 def edit_targets() -> None:
     """Open the allowlist in an editor until it reads correctly."""
     paths.init_home()
@@ -261,14 +338,27 @@ def do_recon() -> None:
         if problem:
             print(console.warn(problem))
         names = list(hosts)
-        pick = choose("Which box?", [f"{h}  ({hosts[h]['platform']}) {visible(str(hosts[h]['note'] or ''))[:60]}"
-                                     for h in names],
-                      {"e": "Add or remove a box" if names else "Add your first box"})
+        if not names and not problem:
+            print("\nNo boxes on your list yet, so let's add one.")
+            host = add_box()
+            if not host:
+                return
+            hosts = allowed()[0]
+            break
+        extra = {"a": "Add a box"} | ({"r": "Take a box off the list"} if names else {}) | {"e": "Open the file"}
+        pick = choose("Which box? You can also type a new IP.", [box_line(h, hosts[h]) for h in names], extra, is_address)
         if pick == "e":
             edit_targets()
-            continue
-        break
-    host = names[pick]
+        elif pick == "r":
+            remove_box()
+        elif isinstance(pick, int):
+            host = names[pick]
+            break
+        else:
+            host = add_box("" if pick == "a" else pick)
+            if host:
+                hosts = allowed()[0]
+                break
     hint = network_hint(host, hosts[host]["platform"])
     if hint:
         print(console.warn(hint))
@@ -385,12 +475,17 @@ def do_reports() -> None:
 
 def do_setup() -> None:
     while True:
-        pick = choose("Setup", ["Edit the boxes I may scan", "Type the API key" + (" again" if have_key() else ""),
-                                "Check what this computer is missing"])
+        pick = choose("Setup", ["Add a box I may scan", "Type the API key" + (" again" if have_key() else ""),
+                                "Check what this computer is missing", "Take a box off the list",
+                                "Open the list of boxes in an editor"])
         if pick == 0:
-            edit_targets()
+            add_box()
         elif pick == 1:
             apiclient.ask_for_key()
+        elif pick == 3:
+            remove_box()
+        elif pick == 4:
+            edit_targets()
         else:
             run("agent.py", "--check")
 
@@ -415,7 +510,7 @@ def status() -> list:
     hosts, problem = allowed()
     boxes = (", ".join(list(hosts)[:4]) + (f" and {len(hosts) - 4} more" if len(hosts) > 4 else "")
              if hosts else "the target file has a mistake, see Setup" if problem and paths.TARGETS_FILE.exists()
-             else "none yet, Setup adds one")
+             else "none yet, press a to add one")
     return [f"Boxes you may scan: {boxes}",
             f"API key: {'set for this session' if have_key() else 'not set, you will be asked when it is needed'}"]
 
@@ -435,6 +530,8 @@ def main(argv=None) -> int:
         print()
         for n, (name, what, _f) in enumerate(CHOICES, 1):
             print(f"  {console.c(str(n), console.ACCENT, console.BOLD)}  {name:25}{console.c(what, console.GREY)}")
+        print(f"  {console.c('a', console.ACCENT, console.BOLD)}  {'Add a box':25}"
+              f"{console.c('type its IP here, no file to open', console.GREY)}")
         print(f"  {console.c('q', console.ACCENT, console.BOLD)}  Quit")
         try:
             a = ask("\nChoose:").lower()
@@ -443,8 +540,15 @@ def main(argv=None) -> int:
         if a in ("q", "quit", "exit", "0"):
             print("Bye.")
             return 0
+        if a == "a" or is_address(a):
+            try:
+                if add_box("" if a == "a" else a):
+                    print(console.note("Choose 1 to scan it."))
+            except (Back, KeyboardInterrupt):
+                print()
+            continue
         if not (a.isdigit() and 1 <= int(a) <= len(CHOICES)):
-            print(console.note(f"Type a number from 1 to {len(CHOICES)}, or q."))
+            print(console.note(f"Type a number from 1 to {len(CHOICES)}, a, or q."))
             continue
         try:
             CHOICES[int(a) - 1][2]()

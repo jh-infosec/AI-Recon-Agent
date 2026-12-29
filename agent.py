@@ -47,12 +47,15 @@ import anthropic
 import caching
 import completeness
 import console
+import crawl
 import doctor
+import doors
 import parsers
 import paths
 import repeats
 import report as report_mod
 import state as state_mod
+import vulns
 import wordgen
 from apiclient import call_with_retry, explain, get_key
 from knowledge import format_for_prompt
@@ -127,6 +130,11 @@ Ground rules:
   generate_wordlist builds a list for THAT target (its stack, its found \
   files, its hostnames); run it through ffuf or gobuster as a second pass. \
   If port 53 is open, try run_dns_enum (a zone transfer is a big finding).
+- Run run_crawl once on each website that has links. Wordlists guess names; \
+  this finds the pages and parameters the site itself uses.
+- When a service reported an exact version, call known_vulns_lookup with its \
+  cpe. Lead with any that are used in real attacks. A match is by version \
+  number only, so say it needs checking; no match never means safe.
 - A box often hosts several sites on one address and picks by hostname. When \
   a page redirects to a hostname, or you find one (vhost fuzz, certificate, \
   header, page text), open THAT site: pass vhost to whatweb, fetch_page and \
@@ -143,7 +151,8 @@ Ground rules:
   run_ftp_enum (banner and anonymous access), rpcbind on 111 gets \
   run_rpcinfo unless nmap already printed its rpcinfo table, NFS gets \
   run_nfs_enum (export list), rsync gets run_rsync_list, \
-  Redis gets run_redis_check, and SMB gets run_smb_enum and then \
+  Redis gets run_redis_check, databases, mail, MQTT, Docker, proxies and \
+  VNC get run_door_check, and SMB gets run_smb_enum and then \
   run_smb_share_list on each non-default disk share it found. A service \
   you did not look at is reported as UNCOVERED, so say why if you skip one.
 - Only look up a product version the service actually reported. nmap's \
@@ -397,6 +406,25 @@ TOOLS = [
         },
     },
     {
+        "name": "run_door_check",
+        "description": (
+            "Asks one service whether it works without a login, with a single harmless "
+            "message. For databases, mail, message queues, Docker, proxies and VNC. `access` "
+            "is 'open', 'login', 'refused' or 'info' (it answered, but this cannot tell). "
+            "READ-ONLY: it never sends a password or a user name, never reads stored data "
+            "and never writes. mysql, postgresql, zookeeper and mail give 'info' at best, "
+            "so do not call them safe because of it."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "service": {"type": "string", "enum": list(doors.SERVICES)},
+                "port": {"type": "integer"},
+            },
+            "required": ["service", "port"],
+        },
+    },
+    {
         "name": "run_snmp_check",
         "description": (
             "Ask SNMP on UDP 161 for its public description, using only the default "
@@ -454,6 +482,40 @@ TOOLS = [
                     "description": "Path to fetch, e.g. '/panel' or '/robots.txt'. Defaults to '/'.",
                 },
             },
+        },
+    },
+    {
+        "name": "run_crawl",
+        "description": (
+            "Follows a site's own links from the front page, robots.txt and the sitemap, up to 60 "
+            "pages. Returns the pages, the parameters each takes, forms, files it links to, and "
+            "links it did not open because they look as if they change something. Finds pages with "
+            "names no wordlist has. GET only, stays on this one site, fills in nothing. Pass vhost "
+            "for a named site."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "port": {"type": "integer"}, "https": {"type": "boolean"},
+                "vhost": {"type": "string"},
+                "path": {"type": "string", "description": "Where to begin. Defaults to '/'."},
+            },
+        },
+    },
+    {
+        "name": "known_vulns_lookup",
+        "description": (
+            "Looks up known vulnerabilities (CVEs) for one product version in the US National "
+            "Vulnerability Database, and says which are being used in real attacks. Give it the "
+            "`cpe` nmap reported for a port, or vendor:product:version for software a page or "
+            "whatweb named with a version. Only the product and version are sent, never anything "
+            "about the target. Matches are by version number, so they are leads to check and not "
+            "confirmed; no match does not mean safe."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"cpe": {"type": "string"}},
+            "required": ["cpe"],
         },
     },
     {
@@ -527,7 +589,7 @@ TOOLS = [
 # Tools whose results quote what the target sent. Everything but the local
 # exploit-title lookup and the wordlist builder.
 TARGET_TEXT_TOOLS = {t["name"] for t in TOOLS} - {
-    "searchsploit_lookup", "generate_wordlist", "finish_session", "fetch_page"}
+    "searchsploit_lookup", "known_vulns_lookup", "generate_wordlist", "finish_session", "fetch_page"}
 
 
 def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
@@ -580,12 +642,19 @@ def dispatch_tool(name: str, tool_input: dict, target: str) -> dict:
         return recon.run_rsync_list(target, port=tool_input.get("port", 873))
     if name == "run_redis_check":
         return recon.run_redis_check(target, port=tool_input.get("port", 6379))
+    if name == "run_door_check":
+        return doors.ask(target, tool_input.get("service", ""), tool_input.get("port", 0))
     if name == "run_snmp_check":
         return recon.run_snmp_check(target)
     if name == "run_nfs_enum":
         return recon.run_nfs_enum(target)
     if name == "run_smb_share_list":
         return recon.run_smb_share_list(target, tool_input.get("share", ""))
+    if name == "run_crawl":
+        return crawl.crawl(target, tool_input.get("port", 80), bool(tool_input.get("https")),
+                           tool_input.get("vhost") or "", tool_input.get("path") or "/")
+    if name == "known_vulns_lookup":
+        return vulns.lookup(tool_input.get("cpe", ""))
     if name == "searchsploit_lookup":
         return recon.searchsploit_lookup(tool_input.get("query", ""))
     raise ValueError(f"Unknown tool: {name}")

@@ -190,6 +190,8 @@ def step_signatures(step: dict) -> list:
     base = path.rsplit("/FUZZ", 1)[0].rstrip("/") if path else ""
     if tool == "fetch_page" and path:
         return [["ai-recon-agent", f" {path} HTTP"], [f" {path} HTTP"]]
+    if tool == "run_crawl":
+        return [["ai-recon-agent"]]
     if tool == "run_whatweb":
         return [["WhatWeb"]]
     if tool == "run_gobuster":

@@ -22,6 +22,7 @@ sigmarules.py             - Sigma rules for the lab's detections, checked agains
 foothold.sh               - you run it on a box you have a shell on; read-only
 privesc.py                - explains its output: what could lead to root, and why
 start, menu.py            - the menu, and first-time setup
+targets.py                - adds or removes a box in the allowlist, for the menu only
 demo.py                   - replays a recorded lab run; no key, target or network
 purple.py                 - PURPLE: one engagement from both sides, quotes checked
 safety.py                 - recon-side allowlist gate
@@ -32,6 +33,9 @@ logtime.py                - log timestamps from four formats onto one UTC clock
 knowledge.py              - recon finding -> MITRE ATT&CK -> HTB Academy lookup
 detections.py             - hunt log-signal -> MITRE ATT&CK lookup
 tools/recon.py            - nmap / whatweb / gobuster / ffuf / dns / smb / ldap / ftp / nfs / rpc / searchsploit
+doors.py                  - one harmless question per service: does it open without a login?
+crawl.py                  - follows a site's own links; one site, GET only
+vulns.py                  - known vulnerabilities for a version, from the NVD
 tools/loganalysis.py      - read-only, path-locked log tools
 report.py                 - SessionReport (recon) + HuntReport (blue) -> MD + HTML + JSON
 config/targets.example.yaml - template; copy to targets.yaml (gitignored)

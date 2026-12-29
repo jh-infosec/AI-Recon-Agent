@@ -459,6 +459,33 @@ def highlights(tool_name: str, parsed: dict) -> list:
         if parsed.get("answered") and not parsed.get("modules"):
             out.append("no modules listed")
 
+    elif tool_name == "run_crawl":
+        pages = parsed.get("pages") or []
+        out.append(f"{len(pages)} pages read by following links"
+                   + (f" ({parsed['stopped']})" if parsed.get("stopped") else ""))
+        for path, names in list((parsed.get("parameters") or {}).items())[:6]:
+            out.append(f"parameters: {path} takes {', '.join(names)}")
+        for f in (parsed.get("forms") or [])[:5]:
+            out.append(f"form: {f['method'].upper()} {f['action'] or f['page']} ({', '.join(f['fields'])})")
+        out += [f"file: {x}" for x in (parsed.get("files") or [])[:6]]
+        if parsed.get("not_opened"):
+            out.append("not opened, they may change something: " + ", ".join(parsed["not_opened"][:5]))
+        out += [f"{p['status']} {p['path']}" + (f"  {p['title']}" if p.get("title") else "") for p in pages[:8]]
+        if len(pages) > 8:
+            out.append(f"({len(pages) - 8} more in the report)")
+
+    elif tool_name == "known_vulns_lookup":
+        if not parsed.get("answered"):
+            out.append("!the NVD could not be asked, so nothing is known either way")
+        else:
+            used = parsed.get("used_in_attacks", 0)
+            out.append(f"{parsed.get('count', 0)} known for {parsed.get('product')}"
+                       + (f", {used} used in real attacks" if used else ""))
+            for k in (parsed.get("known") or [])[:6]:
+                out.append(f"{k['id']} {k['score']:.1f}" + (" USED IN ATTACKS" if k["used_in_attacks"] else "")
+                           + f": {k['about'][:90]}")
+            out.append(parsed.get("meaning", ""))
+
     elif tool_name == "searchsploit_lookup":
         for row in parsed.get("exploits", [])[:8]:
             out.append(f"exploit-db: {row.get('title')}")
@@ -482,6 +509,17 @@ def highlights(tool_name: str, parsed: dict) -> list:
                 "protected": "Redis only accepts clients on its own machine"}
         if parsed.get("access") in said:
             out.append(said[parsed["access"]])
+
+    elif tool_name == "run_door_check":
+        what = f"{parsed.get('service')} on {parsed.get('port')}"
+        said = {"open": f"{what} works WITHOUT a login: {parsed.get('means')}",
+                "login": f"{what} wants a login", "refused": f"{what} turned this machine away",
+                "info": f"{what} answered"}.get(parsed.get("access"))
+        out.append(said + (f" ({parsed['version']})" if parsed.get("version") else "") if said
+                   else f"!{what}: no readable answer")
+        out += [f"  {n}" for n in parsed.get("notes") or []]
+        if parsed.get("names"):
+            out.append("images: " + ", ".join(parsed["names"][:12]))
 
     elif tool_name == "run_rpcinfo":
         if parsed.get("services"):
@@ -570,9 +608,10 @@ TOOL_LABELS = {
     "run_smb_enum": "Asking about Windows shares and users", "run_smb_share_list": "Listing a share",
     "run_ldap_enum": "Asking the directory", "run_ftp_enum": "Trying anonymous FTP",
     "run_rpcinfo": "Asking about RPC services", "run_rsync_list": "Listing rsync folders",
-    "run_redis_check": "Checking Redis", "run_snmp_check": "Asking SNMP",
+    "run_redis_check": "Checking Redis", "run_door_check": "Asking who it lets in", "run_snmp_check": "Asking SNMP",
     "run_nfs_enum": "Listing NFS shares", "fetch_page": "Opening a page",
     "searchsploit_lookup": "Looking up known exploits",
+    "run_crawl": "Following the site's links", "known_vulns_lookup": "Asking the vulnerability database",
 }
 WORKING_DELAY = 2.0
 

@@ -1,5 +1,47 @@
 # Changelog
 
+## [1.13.0] - 2026-12-29 - add a box without opening a file
+
+Added: **press `a` in the menu to add a box.** Type its IP, pick TryHackMe, Hack The Box or your own lab, give it a name if you like, and confirm it's yours to scan. You can also type the IP straight at the menu. If the list is empty, "Scan a box" asks for one and carries on to the scan.
+
+Added: when you add a new box, it offers to take the old TryHackMe and Hack The Box ones off the list. Their addresses go to someone else once they stop.
+
+Added: "Take a box off the list". Opening the file in an editor still works.
+
+It takes one lab address at a time. Ranges, public addresses and website names are refused and have to go in the file. Nothing is detected or filled in for you, and the agent itself can't add a box. Your comments in the file are kept.
+
+## [1.12.0] - 2026-12-28 - follow the links, look up the versions
+
+Added: **`run_crawl`**. gobuster and ffuf guess names. This reads the pages and follows their links, so it finds the page no wordlist has, and lists forms and parameters. It stays on one site, only sends GET, and stops at 60 pages or 150 seconds. Links that look like they change something (logout, delete, reset) are listed and not opened.
+
+Added: **`known_vulns_lookup`**. Takes the version nmap found and asks the US National Vulnerability Database what is known about it. Bugs already used in real attacks come first. It sends the product and version and nothing about the target. You can run it yourself: `python vulns.py apache:http_server:2.4.49`.
+
+Added: the Linux check spots the anacron package that had a backdoor in it (CVE-2026-159651, Debian and Kali, versions 2.3-46 to 2.3-53).
+
+Fixed: form fields written without quotes (`<input name=q>`) were missed.
+
+A match means the version number fits. Linux distributions fix bugs without changing it, so check before calling it real. No match doesn't mean safe either, because many newer entries don't say which products they affect.
+
+The crawler was tried on a made-up shop and five sites built to trap it. The lookup was tested against a stand-in for the database, not the live one.
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
+
+## [1.11.0] - 2026-12-24 - databases, mail, Docker and the rest
+
+Three new practice boxes, filled with software the agent had never met: MySQL, PostgreSQL, Memcached, ZooKeeper, Docker, a Docker image store, MQTT, Squid, VNC, distcc, git, CUPS, Postfix and Dovecot. The port scan found everything, and then the agent could say nothing about 15 of the services. One was a Docker port that hands over the whole machine.
+
+Added: **`run_door_check`**, which asks a service one harmless question to see whether it works without a login. It covers Docker, Docker image stores, IMAP, Memcached, MQTT, MySQL, POP3, PostgreSQL, proxies, SMTP, VNC and ZooKeeper. It never sends a password or a user name, never reads stored data and never writes. The one list it asks for is the names in an open image store.
+
+Added: an open one is a finding for Shadowfax, with what it means and how to fix it.
+
+Added: services it still can't check (distcc, git, Java, MongoDB, telnet and others) now come with a line on what they are.
+
+Fixed: a proxy or a Docker image store counted as a website, so the agent was told to look for hidden folders on it.
+
+Checked by asking all twelve questions of all 28 open ports on four boxes, one of them with everything locked down: every answer was right and nothing was called open that wasn't. Nineteen hostile servers followed. One hung the first version of the check by sending headers for ever, so each connection now has one deadline.
+
+Not covered: MongoDB, SQL Server, Oracle and searchsploit weren't available in the sandbox.
+
 ## [1.10.7] - 2026-12-24 - the tests no longer ship the real release
 
 Fixed: **with a VMware shared folder set up, `ship.sh` could fill the memory and close the desktop.** Its tests run it in a throwaway folder, but it still looked in the real shared folder. It found the real release there and tested that, which ran `ship.sh` again, and so on. The tests now never look outside their own folder.

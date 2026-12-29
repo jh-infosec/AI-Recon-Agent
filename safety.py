@@ -6,10 +6,11 @@ Every NETWORK-TOUCHING tool wrapper in this project routes through
 choke point keeping the agent from running against a target you haven't
 explicitly attested to being authorized for.
 
-The one wrapper that does not call the gate is `searchsploit_lookup`, which
-queries a local ExploitDB mirror and never leaves the machine. That is the
-only exception, and it is named here rather than left for a reader to
-discover.
+Two lookups do not call the gate, because neither contacts a target.
+`searchsploit_lookup` queries a local ExploitDB mirror and never leaves the
+machine. `known_vulns_lookup` (vulns.py) asks one fixed address, the NVD,
+about a product and version, and sends nothing about the target. They are
+named here rather than left for a reader to discover.
 
 Design goals:
   - Fail closed: if the target isn't in config/targets.yaml, nothing runs.
@@ -17,9 +18,9 @@ Design goals:
     before being handed to subprocess as a list argument (never a string
     passed through a shell), so a weird value in the YAML can't turn into
     command injection.
-  - Explicit > implicit: the allowlist is a file you edit by hand, on
-    purpose, each session. There is no "auto-detect and add" convenience
-    path, because that convenience is exactly what would make it easy to
+  - Explicit > implicit: you type every address yourself, on purpose, each
+    session, in the menu (targets.py) or in the file. There is no
+    "auto-detect and add" convenience path, and the agent can't add one, because that convenience is exactly what would make it easy to
     point this at something you're not authorized to touch.
 
 The gate answers "may this tool talk to this host". It does NOT answer "is
@@ -83,8 +84,8 @@ def load_allowlist() -> dict:
 def _load_allowlist():
     if not CONFIG_PATH.exists():
         raise NotAuthorizedError(
-            f"There is no list of boxes you may scan yet ({CONFIG_PATH}). Run ./start and choose "
-            f"Setup, or `python agent.py --init` and edit the file.")
+            f"There is no list of boxes you may scan yet ({CONFIG_PATH}). Run ./start and press "
+            f"a, or `python agent.py --init` and edit the file.")
 
     try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
@@ -417,7 +418,7 @@ def assert_authorized(host: str) -> dict:
     if host not in allowlist:
         raise NotAuthorizedError(
             f"'{host}' is not in config/targets.yaml, the list of boxes you may scan. If it is "
-            f"yours to scan, open the file with `nano {CONFIG_PATH}` and add it:\n\n"
+            f"yours to scan, run ./start and press a, or open {CONFIG_PATH} and add it:\n\n"
             f"{example_entry(host)}\n\nplatform is thm, htb or homelab. You type this yourself on "
             f"purpose, so nothing is ever scanned by accident."
         )

@@ -4,7 +4,8 @@ Every way to run it, and the settings. Back to the [README](../README.md).
 
 ## The short way
 
-Run `./start`. It sets itself up the first time and opens the menu.
+Run `./start`. It sets itself up the first time and opens the menu. Press `a` to
+add a box: type its IP, say where it's from, and confirm it's yours to scan.
 
 ## By hand
 

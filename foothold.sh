@@ -100,7 +100,8 @@ s_system() {
     grep -Eq 'docker|lxc|kubepods|containerd' /proc/1/cgroup 2>/dev/null && say "CONTAINER|control group"
     have sudo && sudo -V 2>/dev/null | head -1 | tag VERSION
     have pkexec && pkexec --version 2>/dev/null | head -1 | tag VERSION
-    have dpkg-query && dpkg-query -W -f '${Package} ${Version}\n' sudo sudo-rs polkitd policykit-1 pkexec libc6 screen 2>/dev/null | tag PACKAGE
+    have dpkg-query && dpkg-query -W -f '${db:Status-Abbrev}${Package} ${Version}\n' sudo sudo-rs polkitd policykit-1 pkexec libc6 screen anacron 2>/dev/null | sed -n 's/^.i.//p' | tag PACKAGE
+    for f in /tmp/anacron-*; do [ -f "$f" ] && ls -ld "$f" 2>/dev/null | tag ANACRON; done
     have rpm && rpm -q sudo polkit glibc screen 2>/dev/null | grep -v 'not installed' | tag PACKAGE
     grep -v '^cgroup' /proc/mounts | awk '{print $2 "|" $3 "|" $4}' | tag MOUNT
 }

@@ -29,6 +29,7 @@ import re
 from dataclasses import dataclass, field
 
 import ad
+import doors
 import parsers
 from parsers import is_vhost_candidate
 from safety import validate_ldap_base_dn
@@ -158,7 +159,7 @@ _AD_RANK = {name: len(AD_OUTCOMES) - i for i, name in enumerate(AD_OUTCOMES)}
 # is correct configuration and a result in itself, as with SMB and LDAP.
 SERVICE_OUTCOMES = ("ok", "refused", "blocked")
 _SERVICE_RANK = {"blocked": 0, "refused": 1, "ok": 2}
-SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|door:[a-z0-9-]{1,20}:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 RPC_SERVICES = {"rpcbind", "nfs", "nfs_acl", "mountd", "nlockmgr", "status", "rquotad"}
 MAX_SHARE_CHECKS = 5
 MAX_SITE_CHECKS = 6
@@ -230,6 +231,11 @@ def _rsync_outcome(parsed: dict) -> str:
 def _redis_outcome(parsed: dict) -> str:
     return {"open": "ok", "password": "refused", "protected": "refused"}.get(
         parsed.get("access"), "blocked")
+
+
+def _door_outcome(parsed: dict) -> str:
+    return {"open": "ok", "login": "refused", "refused": "refused",
+            "info": "refused"}.get(parsed.get("access"), "blocked")
 
 
 def _share_outcome(parsed: dict, result: dict = None) -> str:
@@ -361,6 +367,8 @@ class AttackSurface:
     filtered_ports: set = field(default_factory=set)
     rsync_ports: set = field(default_factory=set)
     redis_ports: set = field(default_factory=set)
+    # port -> which question doors.py has for it (v1.11.0).
+    doors: dict = field(default_factory=dict)
 
     # v1.5.0 footprinting. THM Kenobi had FTP, rpcbind and NFS open, none was
     # looked at, and the gate said 4/4 because it had no rule for them.
@@ -462,6 +470,11 @@ class AttackSurface:
                     self.services[port] = label or svc
                     (self.guessed.add if p.get("guess") else self.guessed.discard)(port)
                     is_web, why = is_content_web_service(port, svc, p.get("product") or "")
+                    if door := doors.service_for(svc, p.get("product") or "", port,
+                                                        bool(p.get("guess"))):
+                        self.doors[port] = door
+                        # A proxy and an image store speak HTTP and have no folders.
+                        is_web = False
                     if is_web:
                         self.web_ports[port] = (
                             p.get("tunnel") == "ssl" or svc.startswith("https")
@@ -590,6 +603,16 @@ class AttackSurface:
                 port = 6379
             self._record_service(f"redis:{port}", _redis_outcome(parsed))
 
+        elif tool_name == "run_door_check":
+            service, port = parsed.get("service"), parsed.get("port")
+            if service in doors.SERVICES and isinstance(port, int):
+                outcome = _door_outcome(parsed)
+                if outcome != "blocked":     # it spoke the protocol, whatever nmap called it
+                    self.doors[port] = service
+                    self.guessed.discard(port)
+                    self.web_ports.pop(port, None)
+                self._record_service(f"door:{service}:{port}", outcome)
+
         elif tool_name == "run_rpcinfo":
             self._record_service("rpc", _rpc_outcome(parsed))
             if parsed.get("nfs") or parsed.get("mountd"):
@@ -657,6 +680,15 @@ class AttackSurface:
                     self._add_hostnames({"hostnames": [wants]})
                     self.main_site[port] = wants
                     self.sites.setdefault((wants, port), bool(tool_input.get("https")))
+
+        elif tool_name == "run_crawl":
+            port = int(tool_input.get("port", 80))
+            for page in parsed.get("pages") or []:
+                status = page.get("status")
+                best = self.responded.get(port)
+                if isinstance(status, int) and (best is None or _status_rank(status) > _status_rank(best)):
+                    self.responded[port] = status
+            self._add_hostnames({"hostnames": parsed.get("hostnames_seen")})
 
         elif tool_name == "run_snmp_check":
             if parsed.get("answered"):
@@ -1173,6 +1205,14 @@ def _footprint_checks(surface: "AttackSurface") -> list:
             "it answered and wants a password or refuses remote clients, which is "
             "correct configuration and a result in itself"))
 
+    for port, service in sorted(surface.doors.items()):
+        checks.append(_service_check(
+            f"{service} on {port} asked who it lets in", f"door:{service}:{port}", surface,
+            f"port {port} runs {service} and nobody asked whether it works without a login "
+            f"(run_door_check with service='{service}', port={port})",
+            f"it works without a login: {doors.OPEN_MEANS.get(service, 'anyone can use it')}",
+            "it answered, and nothing was open without a login as far as one question shows"))
+
     if quiet := _quiet_dc_ports(surface):
         names = ", ".join(f"{p} {ad.QUIET_DC_PORTS[p]}" for p in quiet)
         checks.append(Check(
@@ -1247,7 +1287,7 @@ def _claimed_ports(surface: "AttackSurface") -> set:
     # SSH is claimed even without a version: a banner and host keys are all
     # a read-only look can get, and nmap already tried for both.
     claimed |= set(surface.ssh_ports) | set(surface.rsync_ports)
-    claimed |= set(surface.redis_ports) | set(surface.rdp_ports)
+    claimed |= set(surface.redis_ports) | set(surface.rdp_ports) | set(surface.doors)
     claimed |= set(_quiet_dc_ports(surface))
     # Windows hands out dynamic RPC endpoints from 49152 up, and an all-ports
     # sweep finds a dozen of them. They are the service on 135, which is
@@ -1285,10 +1325,12 @@ def _uncovered_checks(surface: "AttackSurface") -> list:
         label = _SAFE_LABEL.sub("", surface.services.get(port, "") or "")[:60].strip()
         if label and port in surface.guessed:
             label = f"something nmap could not identify (usually {label})"
+        hint = doors.by_hand(surface.services.get(port, ""))
         out.append(Check(
             f"Service on port {port} examined", False,
             f"{label or 'an unidentified service'} is open but no tool in this agent "
-            f"examines it beyond nmap's banner; look at it by hand",
+            f"examines it beyond nmap's banner; look at it by hand"
+            + (f". It is {hint}" if hint else ""),
             state="uncovered"))
     return out
 

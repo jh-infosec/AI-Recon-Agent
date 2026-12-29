@@ -22,7 +22,8 @@ the tooling is "just recon." Keep this pointed at practice environments.
 ### What it actually does
 
 1. You spawn a machine on HTB/THM (or boot a home lab VM) and note its IP.
-2. You add that IP to `config/targets.yaml` with a platform tag and a note
+2. You add that IP in the menu (`./start`, then `a`) or in
+   `config/targets.yaml`, with where it's from and a note
    - a deliberate, manual attestation step.
 3. You run `python agent.py --target <ip>`.
 4. Claude drives a small toolbox - `nmap`, `whatweb`, `gobuster`, `ffuf`
@@ -56,6 +57,9 @@ helps to know what's in the box:
 - **SNMP** - asks UDP 161 for its description with the default `public`. Never
   guesses another string.
 - **Redis** - sends `PING` to see whether a password is needed. Never tries one.
+- **Databases, mail, MQTT, Docker, proxies, VNC** - one harmless message to see
+  whether the service works without a login. For MySQL, PostgreSQL, ZooKeeper and
+  mail that can't be told from outside, so it says what it could see and no more.
 - **`ffuf` (dir mode)** - faster directory/file discovery than gobuster,
   with easy extension fuzzing (`.php,.txt,.bak`).
 - **`ffuf` (vhost mode)** - when a scan reveals a hostname like
@@ -72,6 +76,14 @@ helps to know what's in the box:
   copies of files already discovered (`config.php.bak`, `config.php~`), and
   labels from discovered hostnames. It sends nothing itself; the fuzzers run
   it through the same wordlist gate as any other list.
+- **Crawler** - follows the site's own links and lists pages, forms and
+  parameters no wordlist would find. One site only, GET only. It lists links that
+  look like they change something and doesn't open them.
+- **Known vulnerabilities** - looks up the version nmap found in the US National
+  Vulnerability Database. This is the one tool that uses the internet. It sends
+  the product and version, never the target. A match still has to be checked, and
+  no match doesn't mean safe. This product uses the NVD API but is not endorsed or
+  certified by the NVD.
 - **DNS enum** - if port 53 is open, Claude attempts a zone transfer (AXFR)
   and record lookups. A successful AXFR against a misconfigured server is a
   classic, high-value finding.

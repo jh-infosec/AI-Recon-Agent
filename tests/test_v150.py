@@ -168,28 +168,28 @@ def test_an_ftp_timeout_is_blocked_not_passed():
 # --------------------------------------------------------------------------- #
 # UNCOVERED
 # --------------------------------------------------------------------------- #
-def _mysql_box():
+def _mongodb_box():
     s = AttackSurface()
     s.ingest("run_nmap", {}, {"hosts": [{"ports": [
         {"port": 22, "state": "open", "service": "ssh", "product": "OpenSSH"},
-        {"port": 3306, "state": "open", "service": "mysql", "product": "MySQL"},
+        {"port": 27017, "state": "open", "service": "mongodb", "product": "MongoDB"},
     ]}]})
     return s
 
 
 def test_a_port_no_tool_examines_is_uncovered_not_passed():
-    checks = coverage(_mysql_box())
-    c = next(c for c in checks if "3306" in c.name)
+    checks = coverage(_mongodb_box())
+    c = next(c for c in checks if "27017" in c.name)
     assert (c.satisfied, c.state) == (False, "uncovered")
-    assert "mysql" in c.detail
+    assert "mongodb" in c.detail
     sm = coverage_summary(checks)
     assert not sm["complete"]
-    assert sm["uncovered"] == ["Service on port 3306 examined"]
+    assert sm["uncovered"] == ["Service on port 27017 examined"]
 
 
 def test_an_uncovered_port_is_never_handed_back_to_the_model():
     """It has no tool for it, so a return would only cost a turn."""
-    assert unattempted(coverage(_mysql_box())) == []
+    assert unattempted(coverage(_mongodb_box())) == []
 
 
 def test_uncovered_has_its_own_badge():

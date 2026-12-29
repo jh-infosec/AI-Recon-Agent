@@ -33,7 +33,9 @@ The exploiting is left to me, because that's the part I need to practise.
 
 - **Recon.** Claude picks the next tool the way a person would: ports first,
   then whatever is open. It checks every TCP port and has tools for websites,
-  DNS, Windows shares, LDAP, FTP, NFS, SNMP, rsync and Redis.
+  DNS, Windows shares, LDAP, FTP, NFS, SNMP, rsync, Redis, databases, mail,
+  MQTT, Docker, proxies and VNC. It follows a site's own links, and looks up
+  known vulnerabilities for the versions it finds.
 - **Active Directory.** What a domain controller gives away without a login:
   users, password policy, account descriptions, SMB signing, shares.
 - **Privilege escalation.** Run one read-only script on a box you have a login
@@ -50,7 +52,8 @@ The exploiting is left to me, because that's the part I need to practise.
 ## What it won't do
 
 It doesn't exploit anything, guess passwords or write to a target. It only
-touches boxes you've typed into a list by hand, and refuses everything else.
+touches boxes you've typed in and said are yours to scan, and refuses
+everything else.
 Only list boxes you own or are allowed to test.
 
 ## How well it works

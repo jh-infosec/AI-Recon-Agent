@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ai-recon-agent"
 license = { text = "MIT" }
-version = "1.10.7"
+version = "1.13.0"
 description = "A small, Claude-orchestrated recon/study agent for authorized targets only."
 requires-python = ">=3.10"
 # requirements.txt stays the single list of runtime dependencies (house style);
@@ -27,9 +27,9 @@ ai-start = "menu:main"
 # if one is added to the repository and left out of this list.
 py-modules = [
     "ad", "agent", "apiclient", "caching", "collect", "completeness", "console", "contained",
-    "demo", "detections", "doctor", "envelope",
+    "demo", "crawl", "detections", "doctor", "doors", "envelope",
     "hunt", "knowledge", "logtime", "menu", "parsers", "paths", "privesc", "purple", "repeats",
-    "report", "safety", "sigmarules", "state", "surface", "telemetry", "theme", "version",
+    "report", "safety", "sigmarules", "state", "surface", "targets", "telemetry", "theme", "version", "vulns",
     "wordgen",
 ]
 packages = ["tools"]

@@ -374,7 +374,7 @@ def _outcome_map(raw) -> dict:
 # v1.5.0 footprinting outcomes, keyed "ftp:21", "rpc", "nfs", "share:<name>".
 # A share name came from the target, so the key is re-validated on read.
 _SERVICE_OUTCOMES = {"ok", "refused", "blocked"}
-_SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
+_SERVICE_KEY = re.compile(r"^(?:snmp|site:[a-z0-9.-]{1,253}:\d{1,5}|ftp:\d{1,5}|rsync:\d{1,5}|redis:\d{1,5}|door:[a-z0-9-]{1,20}:\d{1,5}|rpc|nfs|share:[A-Za-z0-9_.$ -]{1,80})$")
 
 
 def _service_outcome_map(raw) -> dict:

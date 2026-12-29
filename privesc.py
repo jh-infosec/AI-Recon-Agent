@@ -682,6 +682,24 @@ def _files(rows, rep, ctx):
                 "None needed.", ESCAPE, *rows["CONTAINER"])
 
 
+def _anacron(rows, rep):
+    """
+    CVE-2026-159651: from December 2025 to December 2026 Debian's own anacron
+    package held a backdoor that runs a file from /tmp as root. Here the
+    package version does settle it, unlike the versions below.
+    """
+    for row in rows["PACKAGE"]:
+        name, _, version = row.partition(" ")
+        m = re.fullmatch(r"2\.3-(\d+)(\.\d+)?(?:ubuntu\d+(\.\d+)?)?(?:\+b\d+)?", version.strip())
+        if name != "anacron" or not m or not 46 <= int(m[1]) <= 53 or m[2] or m[3]:
+            continue
+        rep.add(HIGH, "anacron package with a backdoor in it",
+                "This version was tampered with before it was published. It runs one particular file "
+                "from /tmp as root. Read about how it got in and stayed hidden.",
+                "Update anacron to 2.3-53.1 (Ubuntu 26.10: 2.3-50ubuntu1.1) or later.",
+                "T1195.002 - Compromise Software Supply Chain", f"{row} (CVE-2026-159651)", *rows["ANACRON"][:5])
+
+
 def _versions(rows, rep, ctx):
     for prog, first, fixed, name in OLD:
         v = ctx.get(prog)
@@ -735,6 +753,7 @@ def analyse(text: str) -> tuple:
         _writes(rows, rep, ctx)
         _files(rows, rep, ctx)
     _accounts(rows, rep, ctx)
+    _anacron(rows, rep)
     _versions(rows, rep, ctx)
     return rep, ctx
 

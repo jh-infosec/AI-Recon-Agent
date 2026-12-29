@@ -800,35 +800,12 @@ def _lab_tls(site: str) -> _LabTLS:
     return ctx
 
 
-def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/",
-               vhost: str = "") -> dict:
-    """
-    Fetch one page and report what is in it: status, useful headers, page
-    title, HTML comments, form actions and field names, links and scripts.
-
-    This is the tool that closes the gap between inferring and confirming.
-    A directory listing says `/panel` exists; reading it says `/panel` posts
-    multipart form data to `upload.php` with a field named `fileToUpload`.
-    Reading page source is among the first things a human does and there was
-    no way to do it.
-
-    Read-only: GET only, no cookies, no credentials, no POST. Redirects are
-    followed only back to the authorized host.
-
-    Everything returned here is ATTACKER-CONTROLLED TEXT. A page can contain
-    anything, including text written to look like instructions to whatever
-    reads it. The parsed result is handed to the model wrapped in a warning
-    that says so; see agent.py. That warning is a mitigation and not a
-    guarantee, which is one more reason this project has no tool that acts on
-    a target.
-    """
+def read_page(target: str, port: int, https: bool, path: str, vhost: str = "",
+              deadline: float | None = None) -> dict:
+    """One GET, as fetch_page and crawl.py both need it: status, headers, url and body, or error."""
     assert_authorized(target)
-    port = validate_web_port(port)
-    vhost = validate_vhost(vhost)
-    path = validate_url_path(path)
-
-    scheme = "https" if https else "http"
-    url = f"{scheme}://{url_host(target)}:{port}{path}"
+    port, vhost, path = validate_web_port(port), validate_vhost(vhost), validate_url_path(path)
+    url = f"{'https' if https else 'http'}://{url_host(target)}:{port}{path}"
 
     # Certificate verification is deliberately off. Lab boxes serve self-signed
     # certificates as a matter of course - a live run failed on
@@ -847,7 +824,6 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     opener.addheaders = [("User-Agent", "ai-recon-agent (study tool)")]
     # The connection goes to `target`; the header says which of its sites.
     request = urllib.request.Request(url, headers={"Host": vhost} if vhost else {})
-    shown = f"GET {url}" + (f" (Host: {vhost})" if vhost else "")
 
     got: dict = {}
     parts: list = []
@@ -879,23 +855,56 @@ def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/"
     cut = False
     try:
         try:
-            _with_deadline(_get, PAGE_DEADLINE)
+            _with_deadline(_get, PAGE_DEADLINE if deadline is None else deadline)
         except (TimeoutError, OSError):
             if not got:
                 raise
             cut = True
         raw = b"".join(list(parts))
-        truncated = cut or len(raw) > MAX_PAGE_BYTES
-        body = raw[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
-        status, headers, final_url = got["status"], got["headers"], got["url"]
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as e:
-        return {
-            "command": shown,
-            "returncode": None,
-            "stdout": "",
-            "stderr": f"Could not fetch {url}: {e}",
-            "timed_out": isinstance(e, TimeoutError),
-        }
+        return {"status": got["status"], "headers": got["headers"], "url": got["url"],
+                "body": raw[:MAX_PAGE_BYTES].decode("utf-8", errors="replace"),
+                "truncated": cut or len(raw) > MAX_PAGE_BYTES}
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as e:
+        return {"error": f"Could not fetch {url}: {e}", "timed_out": isinstance(e, TimeoutError)}
+
+
+def fetch_page(target: str, port: int = 80, https: bool = False, path: str = "/",
+               vhost: str = "") -> dict:
+    """
+    Fetch one page and report what is in it: status, useful headers, page
+    title, HTML comments, form actions and field names, links and scripts.
+
+    This is the tool that closes the gap between inferring and confirming.
+    A directory listing says `/panel` exists; reading it says `/panel` posts
+    multipart form data to `upload.php` with a field named `fileToUpload`.
+    Reading page source is among the first things a human does and there was
+    no way to do it.
+
+    Read-only: GET only, no cookies, no credentials, no POST. Redirects are
+    followed only back to the authorized host.
+
+    Everything returned here is ATTACKER-CONTROLLED TEXT. A page can contain
+    anything, including text written to look like instructions to whatever
+    reads it. The parsed result is handed to the model wrapped in a warning
+    that says so; see agent.py. That warning is a mitigation and not a
+    guarantee, which is one more reason this project has no tool that acts on
+    a target.
+    """
+    assert_authorized(target)
+    port = validate_web_port(port)
+    vhost = validate_vhost(vhost)
+    path = validate_url_path(path)
+
+    scheme = "https" if https else "http"
+    url = f"{scheme}://{url_host(target)}:{port}{path}"
+
+    shown = f"GET {url}" + (f" (Host: {vhost})" if vhost else "")
+    got = read_page(target, port, https, path, vhost)
+    if got.get("error"):
+        return {"command": shown, "returncode": None, "stdout": "", "stderr": got["error"],
+                "timed_out": got["timed_out"]}
+    body, truncated = got["body"], got["truncated"]
+    status, headers, final_url = got["status"], got["headers"], got["url"]
 
     parsed = parsers.parse_html(body)
     # A short body preview, so a non-HTML response (a config file, robots.txt,

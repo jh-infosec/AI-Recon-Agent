@@ -342,11 +342,26 @@ stay that way until a box gives them something to do.
 - A rejected key or an early stop no longer makes the next scan forget finished
   work. Found by running the menu end to end against a practice domain controller.
 
+## v1.11.0 - databases, mail, Docker and the rest (shipped)
+
+- `run_door_check`: does it open without a login? Twelve kinds of service.
+
+## v1.12.0 - follow the links, look up the versions (shipped)
+
+- `run_crawl`, `known_vulns_lookup` and a check for the anacron backdoor.
+
+## v1.13.0 - add a box without opening a file (shipped)
+
+- Add and remove boxes from the menu.
+
 ## Next
+
+- The first live run of `run_door_check`, `run_crawl` and `known_vulns_lookup`.
 
 - auditd logs and Sigma rules for privilege escalation.
 
 - A live run on a Windows domain controller, to confirm v1.8.0 there.
+- MongoDB and SQL Server for `run_door_check`, once there is a real one to test against.
 - More UDP: only SNMP is asked. A real UDP scan needs root for nmap.
 - gobuster can't name a site in the TLS handshake, so an HTTPS server that
   insists on it needs ffuf.

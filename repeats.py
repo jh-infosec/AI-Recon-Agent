@@ -36,6 +36,7 @@ DEDUPED_TOOLS = {
     "run_whatweb",
     "run_gobuster",
     "run_ffuf",
+    "run_crawl",
     "run_dns_enum",
     "run_snmp_check",
     "list_sources",

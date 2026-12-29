@@ -39,6 +39,7 @@ import hashlib
 import re
 from datetime import datetime, timezone
 
+import doors
 from parsers import is_server_default
 from version import __version__
 
@@ -85,6 +86,7 @@ RECON_SEVERITY = {
     # Names only: whether a module needs a password is not known.
     "rsync_modules_listed": "low",
     "redis_without_password": "high",
+    "service_without_login": "high",
 }
 
 
@@ -239,6 +241,15 @@ def from_recon(report: dict) -> dict:
                 validated=True, data={"port": port},
                 recommendation="Set requirepass or ACLs, and bind Redis to the hosts "
                                "that need it."))
+        elif (m := re.fullmatch(r"door:([a-z0-9-]{1,20}):(\d{1,5})", key_)) and m[1] in doors.OPEN_MEANS:
+            port = int(m[2])
+            out.append(_finding(
+                target, "service_without_login", f"{m[1]}:{port}",
+                severity=RECON_SEVERITY["service_without_login"],
+                title=f"{m[1]} on port {port} works without a login: {doors.OPEN_MEANS[m[1]]}",
+                evidence=f"service_outcome {key_}=ok (see the recon report's tool results)",
+                validated=True, data={"port": port, "service": m[1]},
+                recommendation=doors.FIX[m[1]]))
         elif key_ == "nfs":
             out.append(_finding(
                 target, "nfs_exports_listed", "",

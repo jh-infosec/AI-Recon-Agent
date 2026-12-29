@@ -2,8 +2,8 @@
 tests/test_v1100.py
 ===================
 v1.10.0: `./start`, the menu, and commands that say what to type next. What
-matters most here is what the menu must not do: add a target, save the key, or
-spend money without a yes.
+matters most here is what the menu must not do: add a box or spend money without
+a yes, or save the key.
 """
 
 import io
@@ -76,15 +76,13 @@ def test_no_key_means_no_run(home, monkeypatch):
     assert play(monkeypatch, "1", "1", "y", "y", "q", keys=["", ""]) == []
 
 
-def test_the_menu_never_writes_a_target(home, monkeypatch):
-    """Only the editor changes the file. An address typed at any question is not added."""
+def test_no_box_is_added_without_a_yes(home, monkeypatch):
+    """v1.13.0 lets the menu add a box. It still takes a typed address and a yes."""
     before = paths.TARGETS_FILE.read_bytes()
     monkeypatch.setenv("EDITOR", "true")
     monkeypatch.delenv("VISUAL", raising=False)
-    assert play(monkeypatch, "1", "10.10.10.5", "e", "", "10.10.10.5", "", "10.10.10.5", "q") == []
+    assert play(monkeypatch, "1", "10.10.10.5", "1", "", "", "6", "5", "", "10.10.10.5", "", "10.10.10.5", "q") == []
     assert paths.TARGETS_FILE.read_bytes() == before
-    source = (ROOT / "menu.py").read_text(encoding="utf-8")
-    assert "write_text" not in source and "write_bytes" not in source and '"w"' not in source
 
 
 def test_the_key_is_never_stored(home, monkeypatch):
