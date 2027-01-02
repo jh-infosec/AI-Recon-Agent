@@ -129,6 +129,10 @@ def recon_steps(recon: dict) -> list:
     return steps
 
 
+# These never touch the target, so a defender had nothing to see (v1.14.1).
+_NOTHING_SENT = {"generate_wordlist", "searchsploit_lookup", "known_vulns_lookup"}
+
+
 def _was_sent(ev: dict) -> bool:
     """
     False for a call refused before it ran: no command was built and no
@@ -136,6 +140,8 @@ def _was_sent(ev: dict) -> bool:
     their extension list, and purple counted them as blind spots, as if a
     defender had missed traffic that was never sent.
     """
+    if ev.get("tool") in _NOTHING_SENT:
+        return False
     command = str(ev.get("command") or "").strip()
     return not (command in ("", "n/a") and ev.get("returncode") is None)
 
@@ -498,7 +504,7 @@ Each recon step may carry `candidate_lines`: lines from the hunt record that \
 carry that step's own signature (its tool's user agent, its path). Check them \
 first. A page fetch is one request: match it to the line with its own path \
 and the agent's user agent, not to another request for the same path. Steps \
-that were refused before sending anything are not listed at all.
+that sent nothing to the target are not listed at all.
 
 `conclusions` is what the recon session itself concluded. Use it when judging \
 what a finding means: a path recon found empty is not an exposure.
@@ -690,7 +696,7 @@ def main():
                     "so steps are matched on content alone.")
 
     print(console.agent("purple", f"v{__version__} - {len(steps)} recon steps"
-                                  + (f" ({len(not_run)} more never ran)" if not_run else "")
+                                  + (f" ({len(not_run)} more sent nothing)" if not_run else "")
                                   + f", {len(lines)} evidence lines. Analysing..."))
     messages = [{"role": "user",
                  "content": build_prompt(recon, hunt, steps, lines, args.attacker_ip)}]
@@ -792,7 +798,7 @@ def main():
     blind = len(steps) - seen
     print(console.agent("purple", f"{seen} of {len(steps)} steps left a trace in the logs; "
                                   f"{blind} {'was a blind spot' if blind == 1 else 'were blind spots'}."
-                                  + (f" {len(not_run)} refused before sending, not counted."
+                                  + (f" {len(not_run)} sent nothing to the box, not counted."
                                      if not_run else "")))
     if unverified:
         print(console.warn(f"step(s) {unverified} cite evidence not found in the hunt "

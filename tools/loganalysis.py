@@ -369,8 +369,12 @@ def check_pattern(pattern: str) -> None:
         )
 
 
-def search(workspace: str, source: str = "", pattern: str = "", max_matches: int = 100) -> dict:
-    """Regex search within a log file. Read-only grep, essentially."""
+def search(workspace: str, source: str = "", pattern: str = "", max_matches: int = 100, start: int = 1) -> dict:
+    """Regex search within a log file, from line `start`. Read-only grep, essentially."""
+    try:
+        start = max(1, int(start))
+    except (TypeError, ValueError, OverflowError):
+        start = 1
     path = _safe_path(workspace, source)
     if not pattern:
         return {
@@ -401,7 +405,7 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
         }
 
     cap = max(1, min(int(max_matches), MAX_MATCHES))
-    hits = []
+    hits, size, total, last = [], 0, 0, 0
     stopped_at = None
     deadline = time.monotonic() + SEARCH_BUDGET_S
     with _open_log(path) as f:
@@ -409,6 +413,8 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
             # Truncate BEFORE matching: it bounds the input, the timeout
             # bounds the work, and the budget covers the whole file rather
             # than each line, so a million slow-but-legal lines stop too.
+            if i < start:
+                continue
             probe = line[:MAX_LINE_SCAN]
             remaining = deadline - time.monotonic()
             try:
@@ -419,11 +425,18 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
                 stopped_at = i
                 break
             if found:
-                hits.append(f"{i}: {probe.rstrip()[:500]}")
-                if len(hits) >= cap:
-                    break
+                # Counted to the end of the file, so that the oldest hundred of
+                # nine hundred matches can't pass for all of them (v1.14.1).
+                total, last = total + 1, i
+                hit = f"{i}: {probe.rstrip()[:500]}"
+                if len(hits) < cap and len(hits) + 1 == total and size + len(hit) < MAX_OUTPUT - 300:
+                    hits.append(hit)
+                    size += len(hit) + 1
 
     body = "\n".join(hits) if hits else "(no matches)"
+    if total > len(hits):
+        body = (f"!! {total} matches, the first {len(hits)} shown. The last match is on line {last}. To see later ones, "
+                f"search again with start={int(hits[-1].partition(':')[0]) + 1} or higher, or narrow the pattern.\n") + body
     stderr = ""
     if stopped_at is not None:
         stderr = (f"Search stopped at line {stopped_at}: the pattern used up its "
@@ -453,6 +466,11 @@ _SSH_END = r" from (?P<ip>\S+) port \d+(?: ssh\d?)?(?::.*)?$"
 _RE_FAILED = re.compile(
     r"^Failed (?:password|keyboard-interactive/pam) for (?P<invalid>invalid user )?"
     r"(?P<user>.*)" + _SSH_END)
+# With keyboard-interactive logins (PAM's own prompt) this is the only line sshd
+# writes for a real account that failed, if the client then gives up. Seen on
+# OpenSSH 9.6 in a lab run, where a password spray went unnoticed without it.
+_RE_PAM_ERROR = re.compile(r"^error: PAM: [\w ]{1,60} for (?P<invalid>illegal user )?(?P<user>.*) from (?P<ip>\S+)$")
+_RE_PID = re.compile(r"\[(\d+)\]:")
 _RE_SSH_PAM = re.compile(r"^(?:pam_unix\(sshd:auth\): )?(?P<n>\d+ more )?authentication failures?;.*? rhost=(?P<ip>\S+)"
                          r"(?:\s+user=(?P<user>\S+))?\s*$")
 _RE_ACCEPTED = re.compile(r"^Accepted (?P<method>\S+) for (?P<user>\S+)" + _SSH_END)
@@ -534,12 +552,12 @@ _ROOT_DOES = (
     ("LOGS OR AUDITING TAMPERED WITH", re.compile(
         r"(?:\brm|truncate|shred|unlink|\btee|\bcp|\bmv|\bln|\bdd|sed -i|\bvi|chattr)\b.*(?:/var/log|/run/log|_history|wtmp|"
         r"btmp|lastlog)|systemctl\s+(?:stop|disable|mask|kill)\s.*(?:auditd|syslog|journald|fail2ban|ufw|firewalld|apparmor|"
-        r"falco|wazuh|osquery|crowdsec|falcon)|service\s+(?:auditd|rsyslog|fail2ban|ufw)\s+stop|auditctl\s+(?:-e\s*0|-D)|"
+        r"falco|wazuh|osquery|crowdsec|falcon)|\bfind\s.*(?:/var/log|_history).*(?:-delete|\brm\b|truncate|shred)|service\s+(?:auditd|rsyslog|fail2ban|ufw)\s+stop|auditctl\s+(?:-e\s*0|-D)|"
         r"journalctl\s.*--vacuum|setenforce\s+0|ufw\s+disable|iptables\s+-F|kill(?:all)?\b.*(?:auditd|syslog|journald)")),
     ("A WAY BACK IN", re.compile(
-        r"authorized_keys|/etc/(?:sudoers|cron|passwd|shadow|ld\.so\.preload|rc\.local|profile|pam\.d|systemd/system|"
+        r"authorized_keys|/etc/(?:sudoers|cron|passwd|ld\.so\.preload|rc\.local|profile|pam\.d|systemd/system|"
         r"update-motd\.d)|/var/spool/cron|chmod\s.*(?:\+s|\b[2467]\d{3}\b|=\S*s)|setcap\s")),
-    ("ROOT READ OR COPIED SECRETS", re.compile(
+    ("ROOT TOUCHED PASSWORDS OR KEYS", re.compile(
         r"/etc/(?:shadow|gshadow|krb5\.keytab)|/id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|/etc/ssh/ssh_host_\w+_key\b(?!\.pub)|"
         r"\.kdbx\b|\.aws/credentials")),
     ("ROOT DOWNLOADED SOMETHING", re.compile(
@@ -634,7 +652,7 @@ class _Privilege:
                 self._note(self.inside, f"{user}: {prog}", times)
             only_reads = _READS_ONLY.match(cmd)
             for what, pattern in _ROOT_DOES:
-                if only_reads and "SECRETS" not in what:
+                if only_reads and "PASSWORDS" not in what:
                     continue
                 if pattern.search(cmd):
                     self._note(self.alerts, f"{what}: {user} ran {cmd}", times)
@@ -831,6 +849,8 @@ def auth_summary(workspace: str, source: str = "") -> dict:
     login_first: dict = {}
     tried_by_ip: dict = {}                       # ip -> {user: failures so far}
     tries_on_user: dict = {}                     # user -> {ip: failures since the last login}
+    told: dict = {}                              # sshd pid -> failures PAM's line already gave
+    quotes: dict = {}                            # "line 12, ..." -> that line, for the ones worth quoting
     sprayed: dict = {}
     from_many: dict = {}
     invalid_users: set[str] = set()
@@ -861,7 +881,18 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         if prog in _AUTH_PROGS or msg.startswith(("Failed ", "Accepted ")):
             recognised += 1
         ssh = prog in _SSHD or not prog
-        if ssh and (m := _RE_FAILED.match(msg)):
+        failed = _RE_FAILED.match(msg) if ssh else None
+        if ssh and (pam := _RE_PAM_ERROR.match(msg)):
+            pid = _RE_PID.search(line)
+            if pid and not pam.group("invalid") and "failure" in msg.lower():
+                if len(told) > 10_000:
+                    told.clear()
+                told[pid[1]] = told.get(pid[1], 0) + times
+                failed = pam
+        elif failed and "keyboard-interactive" in msg[:40] and (pid := _RE_PID.search(line)) and told.get(pid[1]):
+            told[pid[1]] -= 1
+            continue
+        if m := failed:
             ip, user = m.group("ip"), _shown_user(m.group("user"))
             if m.group("invalid") and len(invalid_users) < MAX_KEPT:
                 invalid_users.add(user)
@@ -881,6 +912,8 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             if login in logins or len(logins) < 20_000:
                 logins[login] += times
                 login_first.setdefault(login, privilege.where)
+            if len(quotes) < 500 and (len(tried_by_ip.get(ip, {})) >= SPRAY_USERS or len(tries_on_user.get(user, {})) >= SPRAY_SOURCES):
+                quotes.setdefault(privilege.where, line.strip())
             others = [u for u in tried_by_ip.get(ip, {}) if u != user]
             if len(others) >= SPRAY_USERS:
                 sprayed.setdefault((ip, user), (len(others), privilege.where))
@@ -894,7 +927,10 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             if m.group("user"):
                 pam_users[_shown_user(m.group("user"))] += n
         elif prog:
+            before = len(privilege.first)
             privilege.read(prog, msg, times)
+            if len(privilege.first) > before and len(quotes) < 500:
+                quotes[privilege.where] = line.strip()
         if prog in ("useradd", "adduser") and (m := _RE_NEWUSER.match(msg)):
             if len(new_users) < MAX_KEPT:
                 new_users.append(m.group("user").strip())
@@ -943,7 +979,12 @@ def auth_summary(workspace: str, source: str = "") -> dict:
                      "or background noise before a real login; check the address):")
         for (user, ip), (n, sources, where) in list(from_many.items())[:20]:
             lines.append(f"  {user}: {n} failures from {sources} other addresses, then a password login from {ip}  [{where}]")
-    lines += privilege.lines()
+    told_of = [w for _, w in sprayed.values()] + [w for *_, w in from_many.values()] + list(privilege.first.values())
+    exact = [quotes[w] for w in dict.fromkeys(told_of) if w in quotes][:16]
+    if exact:
+        exact = ["The lines behind the alerts, word for word, to quote as evidence:", *(f"  {x[:400]}" for x in exact)]
+    alerts = privilege._alerts()
+    lines += alerts + exact + privilege.lines()[len(alerts):]
     if new_users:
         lines.append(f"New accounts created: {', '.join(new_users[:40])}")
 
@@ -953,7 +994,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         for (_, user, _), n in logins.items():
             per_user[user] += n
         # An address a regular user came from only once or twice stands out.
-        odd = [k for k, n in logins.items() if n <= 2 and per_user[k[1]] >= 10]
+        odd = [k for k, n in logins.items() if n <= max(2, per_user[k[1]] // 50) and per_user[k[1]] >= 10]
         for key in odd[:15]:
             lines.append(f"  {key[1]} via {key[0]} from {key[2]}  <-- rare: {logins[key]} of "
                          f"{per_user[key[1]]} logins  [{login_first[key]}]")
@@ -1188,7 +1229,7 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
         if row["shown"] is None or (worked and not row["shown"][1]):
             flag = f"  <-- HTTP {status}!" if worked else ""
             row["shown"] = (f"{ip} {method} {path_req[:160]} [{status}]{flag}  [line {total + unparsed}, "
-                            f"{m.group('ts')[:20]}]", worked)
+                            f"{m.group('ts')[:20]}]", worked, line.strip()[:500])
 
     considered = total + unparsed
     lines = [f"Parsed {total} of {considered} non-empty lines."]
@@ -1241,6 +1282,11 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
             if len(rows) > most:
                 lines.append(f"  and {len(rows) - most} more different ones. The most frequent: "
                              + line(max(rows[most:], key=lambda v: v["n"])))
+        exact = [v["shown"][2] for (sign, _), v in sorted(suspicious.items(), key=lambda i: (not i[1]["worked"], i[0][0], i[1]["n"]))
+                 if sign < _SERIOUS][:10]
+        if exact:
+            lines.append("The log lines of the worst, word for word, to quote as evidence:")
+            lines += [f"  {x}" for x in exact]
         if unkept:
             lines.append(f"  {unkept} further request(s) were not kept: this log is unusually full of them")
     elif total:

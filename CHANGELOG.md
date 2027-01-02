@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.14.1] - 2027-01-02 - a real attack on a real server
+
+First run of all three parts together on one practice server with real OpenSSH, sudo, cron and Apache logs behind three weeks of history. A script scanned it, broke in and covered its tracks. Made-up logs had hidden these:
+
+Fixed: **a password spray went unnoticed.** With keyboard-interactive logins, OpenSSH writes only "error: PAM: Authentication failure for root" for a real account. Those lines weren't counted.
+
+Fixed: the timeline was out by an hour or more when a server's clock offset changes, as it does in the UK in summer. Each line now takes the offset the other logs state nearest to it.
+
+Fixed: a log deleted through `find` wasn't called tampering.
+
+Fixed: `search` showed the first 100 matches and didn't say there were more.
+
+Fixed: purple counted lookups that never leave your machine (searchsploit, the vulnerability lookup, building a wordlist) as blind spots. Older purple reports have this too.
+
+Fixed: the crawler, the door check and the vulnerability lookup were empty cards in the report.
+
+Changed: the HTML reports start with what was found. The steps come after it.
+
+Added: both summaries give the exact log lines behind the alerts, so findings can quote them.
+
 ## [1.14.0] - 2026-12-29 - the hunt on a real server's logs
 
 I buried a made-up break-in in three weeks of ordinary traffic. The hunt tools showed 1 of its 15 signs in the login log and 1 of 6 in the web log. On a small log they had done well. The important lines came last, and routine filled the output before them. Now it's 15 of 15 and 6 of 6, on up to 330,000 lines.

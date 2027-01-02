@@ -113,13 +113,13 @@ def test_every_network_step_left_a_line_in_the_raw_log(access_log):
 # --------------------------------------------------------------------------- #
 def test_the_two_refused_ffuf_calls_are_not_sent(recon):
     not_sent = [s["step"] for s in purple.recon_steps(recon) if not s["sent"]]
-    assert not_sent == [10, 11]
+    assert not_sent == [9, 10, 11]           # 9 built a wordlist on Kali (v1.14.1)
 
 
 def test_the_v1_run_had_no_refused_steps():
     old = json.loads((LIVE.parent / "live-20261023" /
                       "20261023T083940+0000_192-168-92-131.json").read_text(encoding="utf-8"))
-    assert all(s["sent"] for s in purple.recon_steps(old))
+    assert {s["tool"] for s in purple.recon_steps(old) if not s["sent"]} <= {"searchsploit_lookup"}
 
 
 # --------------------------------------------------------------------------- #
@@ -242,9 +242,9 @@ def test_the_live_answer_is_returned_once_and_the_fix_accepted(run, recon, hunt,
     assert len(requests) == 2
     assert doc["contradicted_returned"] == [3, 4, 14] and doc["contradicted_steps"] == []
     # Step 3 was already "seen" (on the wrong line), so the fix adds 4 and 14.
-    assert doc["seen"] == 11 and doc["blind_spots"] == [2, 9]
-    assert doc["not_run"] == [{"step": 10, "tool": "run_ffuf"}, {"step": 11, "tool": "run_ffuf"}]
-    assert "2 refused before sending" in out and "## Never ran" in md
+    assert doc["seen"] == 11 and doc["blind_spots"] == [2]
+    assert doc["not_run"] == [{"step": 9, "tool": "generate_wordlist"}, {"step": 10, "tool": "run_ffuf"}, {"step": 11, "tool": "run_ffuf"}]
+    assert "3 sent nothing to the box" in out and "## Sent nothing" in md
     back = requests[1]["messages"][-1]["content"][0]["content"]
     assert "Step 3:" in back and "10:03:46" in back
 
@@ -260,7 +260,7 @@ def test_the_model_sees_conclusions_candidates_and_only_sent_steps(run, live_ans
     prompt = requests[0]["messages"][0]["content"][0]["text"]
     view = json.loads(prompt[prompt.index("<recon_report>") + 14:prompt.index("</recon_report>")])
     assert "/admin" in view["conclusions"] and "empty" in view["conclusions"]
-    assert [s["step"] for s in view["steps"]] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15]
+    assert [s["step"] for s in view["steps"]] == [1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15]
     assert "10:03:46" in next(s for s in view["steps"] if s["step"] == 3)["candidate_lines"][0]
 
 

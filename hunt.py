@@ -155,6 +155,7 @@ TOOLS = [
                 "source": {"type": "string"},
                 "pattern": {"type": "string", "description": "A regular expression."},
                 "max_matches": {"type": "integer", "default": 100},
+                "start": {"type": "integer", "default": 1, "description": "Line to start from, to page on."},
             },
             "required": ["source", "pattern"],
         },
@@ -280,6 +281,7 @@ def dispatch_tool(name: str, tool_input: dict, workspace: str) -> dict:
             source=tool_input.get("source", ""),
             pattern=tool_input.get("pattern", ""),
             max_matches=tool_input.get("max_matches", 100),
+            start=tool_input.get("start", 1),
         )
     if name == "auth_summary":
         return la.auth_summary(workspace, source=tool_input.get("source", ""))

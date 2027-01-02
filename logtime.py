@@ -26,6 +26,7 @@ best guess for the ones that do not; with nothing to go on, UTC is assumed and
 said to be assumed. The same reasoning supplies classic syslog's missing year.
 """
 
+import bisect
 import json
 import re
 from collections import Counter
@@ -134,12 +135,15 @@ class Clock:
     def __init__(self, fallback_year: int):
         self.offsets: Counter = Counter()
         self.latest = None
+        self._by_hour: dict = {}        # local hour -> offset stated then
+        self._hours: list = []
         self.fallback_year = fallback_year
 
     def observe(self, parsed) -> None:
         if parsed and parsed[0] == "aware":
             dt = parsed[1]
             self.offsets[dt.utcoffset()] += 1
+            self._by_hour[dt.replace(tzinfo=None, minute=0, second=0, microsecond=0)] = dt.utcoffset()
             if self.latest is None or dt > self.latest:
                 self.latest = dt
 
@@ -147,6 +151,20 @@ class Clock:
     def offset(self):
         """The offset the box's logs most often state, or None."""
         return self.offsets.most_common(1)[0][0] if self.offsets else None
+
+    def offset_at(self, local):
+        """
+        The offset stated nearest to this local time. They differ within one
+        log when the clocks change: until v1.14.1 the most common one was used
+        throughout, which put a UK server's logs an hour out for half the year.
+        """
+        if len(self.offsets) < 2:
+            return self.offset
+        if len(self._hours) != len(self._by_hour):
+            self._hours = sorted(self._by_hour)
+        i = bisect.bisect(self._hours, local)
+        near = min(self._hours[max(0, i - 1):i + 1], key=lambda h: abs(h - local))
+        return self._by_hour[near]
 
     @property
     def year(self) -> int:
@@ -157,8 +175,8 @@ class Clock:
             return ("no log states its timezone; times without an offset are "
                     "assumed to be UTC")
         hours = self.offset.total_seconds() / 3600
-        extra = (f" ({len(self.offsets)} different offsets seen; the most common "
-                 f"was used)" if len(self.offsets) > 1 else "")
+        extra = (f" for most of the time ({len(self.offsets)} different offsets seen; each time takes the one "
+                 f"stated nearest to it)" if len(self.offsets) > 1 else "")
         return (f"times without an offset are assumed to share the offset the other "
                 f"logs state, UTC{hours:+g}{extra}")
 
@@ -188,15 +206,16 @@ def to_utc(parsed, clock: Clock, year: int | None = None):
     kind, value = parsed
     if kind == "aware":
         return value.astimezone(timezone.utc)
-    tz = timezone(clock.offset) if clock.offset is not None else timezone.utc
     if kind == "naive":
-        return value.replace(tzinfo=tz).astimezone(timezone.utc)
-    mon, day, h, m, s = value
-    try:
-        local = datetime(year or clock.year, mon, day, h, m, s, tzinfo=tz)
-    except ValueError:              # 29 Feb in a guessed non-leap year
-        return None
-    return local.astimezone(timezone.utc)
+        local = value
+    else:
+        mon, day, h, m, s = value
+        try:
+            local = datetime(year or clock.year, mon, day, h, m, s)
+        except ValueError:              # 29 Feb in a guessed non-leap year
+            return None
+    offset = clock.offset_at(local)
+    return local.replace(tzinfo=timezone(offset) if offset is not None else timezone.utc).astimezone(timezone.utc)
 
 
 def parse_bound(text: str):

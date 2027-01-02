@@ -86,6 +86,55 @@ def _as_entry(item, key: str = "topic") -> dict:
 SCHEMA_VERSION = 2
 
 
+def _tables(tool: str, parsed) -> list:
+    """
+    [(heading, columns, rows)] for a tool that answers in `parsed` and prints
+    nothing. Until v1.14.1 the report showed such a step as an empty card.
+    """
+    if not isinstance(parsed, dict):
+        return []
+    out = []
+    if tool == "run_crawl":
+        out = [("Pages", ("Status", "Path", "Title"),
+                [(p.get("status"), p.get("path"), p.get("title") or "") for p in parsed.get("pages") or []]),
+               ("Parameters", ("Page", "Takes"), [(k, ", ".join(v)) for k, v in (parsed.get("parameters") or {}).items()]),
+               ("Forms", ("On page", "Sends to", "Method", "Fields"),
+                [(f.get("page"), f.get("action"), str(f.get("method")).upper(), ", ".join(map(str, f.get("fields") or [])))
+                 for f in parsed.get("forms") or []]),
+               ("Files linked, not downloaded", ("File",), [(x,) for x in parsed.get("files") or []]),
+               ("Not opened, they may change something", ("Link",), [(x,) for x in parsed.get("not_opened") or []]),
+               ("Other sites linked, not contacted", ("Site",), [(x,) for x in parsed.get("other_hosts") or []])]
+    elif tool == "known_vulns_lookup":
+        out = [(str(parsed.get("meaning") or parsed.get("note") or ""), ("CVE", "Score", "Used in attacks", "About"),
+                [(k.get("id"), k.get("score"), "yes" if k.get("used_in_attacks") else "", k.get("about"))
+                 for k in parsed.get("known") or []])]
+    out = [t for t in out if t[2]]
+    if not out:
+        found = [x.lstrip("! ") for x in console.highlights(tool, parsed)]
+        out = [("", ("Found",), [(x,) for x in found])] if found else []
+    return out
+
+
+def _tables_md(tool: str, parsed) -> str:
+    def cell(x):
+        return parsers.visible(str("" if x is None else x)).replace("|", "\\|").replace("\n", " ")
+    parts = []
+    for title, cols, rows in _tables(tool, parsed):
+        parts += ([f"**{cell(title)}**", ""] if title else []) + [
+            "| " + " | ".join(cols) + " |", "|" + " --- |" * len(cols),
+            *("| " + " | ".join(cell(c) for c in r) + " |" for r in rows), ""]
+    return "\n".join(parts)
+
+
+def _tables_html(tool: str, parsed) -> str:
+    def cell(x):
+        return html.escape(parsers.visible(str("" if x is None else x)))
+    return "".join(
+        (f"<p>{cell(title)}</p>" if title else "") + "<table><thead><tr>" + "".join(f"<th>{c}</th>" for c in cols)
+        + "</tr></thead><tbody>" + "".join("<tr>" + "".join(f"<td>{cell(c)}</td>" for c in r) + "</tr>" for r in rows)
+        + "</tbody></table>" for title, cols, rows in _tables(tool, parsed))
+
+
 def utc_now() -> str:
     """One timestamp format for every report: ISO 8601, UTC, whole seconds."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -271,7 +320,8 @@ class SessionReport:
             # wrong trade for the artifact the project exists to produce. The
             # raw output is kept underneath, collapsed, so nothing is lost and
             # a parser bug stays diagnosable.
-            rendered = parsers.render_markdown(tool_name, result.get("parsed"))
+            rendered = parsers.render_markdown(tool_name, result.get("parsed")) or (
+                "" if stdout else _tables_md(tool_name, result.get("parsed")))
             if rendered:
                 f.write(rendered + "\n")
                 if stdout:
@@ -569,8 +619,10 @@ class SessionReport:
             "</header>",
         ]
 
-        # timeline
-        parts.append("<section class='timeline'>")
+        # The steps are written first and placed last: a reader wants what was
+        # found, and until v1.14.1 had to scroll past every tool's output to it.
+        steps_at = len(parts)
+        parts.append("<section class='timeline'><h2>How it was found, step by step</h2>")
         for ev in self._events:
             if ev["type"] == "analysis":
                 parts.append(
@@ -591,7 +643,8 @@ class SessionReport:
 
                 # Same reasoning as the Markdown path: render the parsed
                 # result as a table and keep raw output collapsed beneath it.
-                rendered = parsers.render_html(ev["tool"], r.get("parsed"))
+                rendered = parsers.render_html(ev["tool"], r.get("parsed")) or (
+                    "" if (r.get("stdout") or "").strip() else _tables_html(ev["tool"], r.get("parsed")))
                 if rendered:
                     parts.append(rendered)
                     raw = pre(r.get("stdout") or "")
@@ -610,6 +663,7 @@ class SessionReport:
                     )
                 parts.append("</div>")
         parts.append("</section>")
+        steps, parts = parts[steps_at:], parts[:steps_at]
 
         # summary
         if self._summary:
@@ -733,6 +787,7 @@ class SessionReport:
                 )
             parts.append("</ul></section>")
 
+        parts += steps
         if self._telemetry:
             t = self._telemetry
             parts.append(
@@ -911,7 +966,7 @@ class PurpleReport:
         for n in self._notes:
             out.append(f"> {n}\n")
         if self._not_run:
-            out.append("## Never ran\n\nRefused before sending anything, so not "
+            out.append("## Sent nothing\n\nThese never touched the box, so they are not "
                        "blind spots: " + ", ".join(f"step {x['step']} ({x['tool']})"
                                                   for x in self._not_run) + "\n")
         if self._incomplete:
@@ -1287,8 +1342,9 @@ class HuntReport:
              "Findings, IOCs and next steps were never produced.</p>"
              if self._incomplete else ""),
             "</header>",
-            "<section class='timeline'>",
         ]
+        steps_at = len(parts)               # placed after the findings, as in the recon report
+        parts.append("<section class='timeline'><h2>How it was found, step by step</h2>")
         for ev in self._events:
             if ev["type"] == "analysis":
                 parts.append(
@@ -1311,6 +1367,7 @@ class HuntReport:
                     parts.append("<details><summary>stderr</summary>" + pre(err) + "</details>")
                 parts.append("</div>")
         parts.append("</section>")
+        shown, parts = parts[steps_at:], parts[:steps_at]
 
         if self._summary:
             s = self._summary
@@ -1347,6 +1404,7 @@ class HuntReport:
                 parts.append("</ul>")
             parts.append("</section>")
 
+        parts += shown
         parts.append(
             f"<footer>Generated by ai-recon-agent (hunt) v{__version__} - a study tool. "
             "Read-only log analysis.</footer></div></body></html>"

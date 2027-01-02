@@ -362,6 +362,10 @@ stay that way until a box gives them something to do.
 
 - Both log summaries lead with the attack and hold up on weeks of noise.
 
+## v1.14.1 - a real attack on a real server (shipped)
+
+- Recon, hunt and purple run together on one practice server, and what that fixed.
+
 ## Next
 
 - The first live run of `run_door_check`, `run_crawl` and `known_vulns_lookup`.
