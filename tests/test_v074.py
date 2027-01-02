@@ -124,7 +124,7 @@ def long_session(tmp_path, monkeypatch, capsys):
                     "carried by every request it makes."),
         "study_pointers": []}))]
     client = FakeClient(turns)
-    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: client)
+    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key, **_: client)
     monkeypatch.setattr(agent, "assert_authorized",
                         lambda t: {"platform": "homelab", "note": "test"})
     monkeypatch.setattr(agent, "dispatch_tool", _dispatch)
@@ -170,7 +170,7 @@ def test_the_prompt_text_is_unchanged(long_session):
 def test_the_hunt_loop_is_cached_too(tmp_path, monkeypatch, capsys):
     client = FakeClient([_turn(SimpleNamespace(type="text", text="Nothing to do."),
                                stop="end_turn")])
-    monkeypatch.setattr(hunt.anthropic, "Anthropic", lambda api_key: client)
+    monkeypatch.setattr(hunt.anthropic, "Anthropic", lambda api_key, **_: client)
     monkeypatch.setattr(hunt, "call_with_retry", lambda fn, on_retry=None: fn())
     monkeypatch.setattr(report, "REPORTS_DIR", tmp_path)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")

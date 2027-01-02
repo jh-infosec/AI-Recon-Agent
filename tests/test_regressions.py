@@ -154,7 +154,7 @@ def test_sample_incident_still_detected():
 def test_clean_login_source_not_flagged():
     """jdoe logs in from .23 with no prior failures and must not be reported."""
     out = la.auth_summary(SAMPLES, "auth.log")["stdout"]
-    brute_section = out.split("BRUTE FORCE", 1)[-1]
+    brute_section = out.split("BRUTE FORCE", 1)[-1].split("\n!!", 1)[0].split("\nSuccessful logins", 1)[0]
     assert "198.51.100.23" not in brute_section
 
 

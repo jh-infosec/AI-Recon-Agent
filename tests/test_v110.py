@@ -215,7 +215,7 @@ def run(tmp_path, monkeypatch, capsys):
         def create(**kw):
             requests.append({**kw, "messages": list(kw["messages"])})
             return answers.pop(0)
-        monkeypatch.setattr(purple.anthropic, "Anthropic", lambda api_key: SimpleNamespace(
+        monkeypatch.setattr(purple.anthropic, "Anthropic", lambda api_key, **_: SimpleNamespace(
             messages=SimpleNamespace(create=create)))
         monkeypatch.setattr(purple, "call_with_retry", lambda fn, **kw: fn())
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")

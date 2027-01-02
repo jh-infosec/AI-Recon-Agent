@@ -79,7 +79,7 @@ def _dispatch(name, tool_input, target):
 def session(tmp_path, monkeypatch, capsys):
     def _run(turns):
         client = FakeClient(turns)
-        monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: client)
+        monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key, **_: client)
         monkeypatch.setattr(agent, "assert_authorized",
                             lambda t: {"platform": "homelab", "note": "json test"})
         monkeypatch.setattr(agent, "dispatch_tool", _dispatch)

@@ -286,7 +286,7 @@ def _sudo(rows, raw, rep, ctx):
                 rep.add(level, "sudo runs a file this user can replace",
                         "Whatever is in the file runs with the other account's rights.",
                         "Make the file and every folder above it writable by root only.",
-                        SUDO, f"{shown}: {_KIND[writable[path]]}")
+                        SUDO, f"{shown}: {_KIND.get(writable[path], 'it can be written')}")
             free = args == "" or re.search(r"(?<!\\)[*?\[]", args)
             pager = prog in PAGERS and PAGERS[prog] in args
             if "NOEXEC" in tags and prog in OPENS:

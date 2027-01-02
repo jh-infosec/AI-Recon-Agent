@@ -71,7 +71,7 @@ Only list boxes you own or are allowed to test.
 - **Privilege escalation:** all 28 weaknesses planted on two Ubuntu versions were
   found, one of them only as "an unusual program". Clean installs of both raised
   nothing high or medium.
-- **Tests:** over 1,400, run on every push. The lab runs and TryHackMe output are
+- **Tests:** over 1,700, run on every push. The lab runs and TryHackMe output are
   saved in the repo, so changes are checked against real data.
 
 The [write-up](https://jh-infosec.github.io/ai-recon-agent.html) covers what

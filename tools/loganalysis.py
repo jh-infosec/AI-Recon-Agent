@@ -41,6 +41,8 @@ MAX_OUTPUT = 20000       # cap returned text so reports/context stay sane
 MAX_LINES = 500          # cap for read_lines
 MAX_MATCHES = 200        # cap for search
 MAX_LINE_SCAN = 4000     # chars of a line a model-supplied regex may see
+SPRAY_USERS = 3        # other accounts one address failed on before it got into one
+SPRAY_SOURCES = 8      # other addresses that failed on one account before it was entered
 BRUTE_FORCE_THRESHOLD = 5  # failures before a success that constitute a brute force
 _TEXT_EXTS = {".log", ".txt", ".out", ".json", ".csv", ".ndjson", ".jsonl", ""}
 # logrotate: auth.log.1, then auth.log.2.gz. Up to v1.6.6 neither was listed, so
@@ -445,12 +447,14 @@ def search(workspace: str, source: str = "", pattern: str = "", max_matches: int
 # login, and one with a space in it was not counted at all. Now the message
 # must come from the right program, match from its first character, and the
 # address is read from the END, which the server writes.
-_RE_TAG = re.compile(r"(?:^|\s)(?P<prog>[A-Za-z][\w./-]*)(?:\[\d+\])?:\s+(?P<msg>.*)$")
+_RE_TAG = re.compile(r"(?:^|\s)(?P<prog>[A-Za-z][\w./-]*)(?:\(pam_unix\))?(?:\[\d+\])?:\s+(?P<msg>.*)$")
 _RE_REPEATED = re.compile(r"^message repeated (?P<n>\d{1,6}) times: \[ ?(?P<msg>.*)\]$")
 _SSH_END = r" from (?P<ip>\S+) port \d+(?: ssh\d?)?(?::.*)?$"
 _RE_FAILED = re.compile(
     r"^Failed (?:password|keyboard-interactive/pam) for (?P<invalid>invalid user )?"
     r"(?P<user>.*)" + _SSH_END)
+_RE_SSH_PAM = re.compile(r"^(?:pam_unix\(sshd:auth\): )?(?P<n>\d+ more )?authentication failures?;.*? rhost=(?P<ip>\S+)"
+                         r"(?:\s+user=(?P<user>\S+))?\s*$")
 _RE_ACCEPTED = re.compile(r"^Accepted (?P<method>\S+) for (?P<user>\S+)" + _SSH_END)
 _RE_SUDO = re.compile(r"^(?P<user>\S+)\s*:.*?COMMAND=(?P<cmd>.+)$")
 _RE_NEWUSER = re.compile(r"^new user: name=(?P<user>[^,]+)")
@@ -486,9 +490,71 @@ _RE_PKEXEC = re.compile(r"^(?P<by>[^:\s]+): (?P<what>Executing command|Error exe
 _RE_DOAS = re.compile(r"^(?P<by>\S+) ran command (?P<cmd>.+) as (?P<user>\S+) from .+$"
                       r"|^command not permitted for (?P<by2>\S+): (?P<cmd2>.+)$|^failed auth for (?P<by3>\S+)$")
 _RE_ODD_PLACE = re.compile(r"(^|[\s'\"=;|&(])(/tmp/|/var/tmp/|/dev/shm/)|/\.[^./\s][^\s/]*")
+_HANDLES_FILES = {"cp", "mv", "rm", "ls", "cat", "less", "tail", "head", "mkdir", "chown", "find", "du", "stat", "tee", "rsync"}
 _ROOT_GROUPS = {"root", "sudo", "wheel", "admin", "docker", "lxd", "incus-admin", "libvirt", "disk",
                 "shadow", "kmem", "staff"}
 _SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "fish", "ash", "csh", "tcsh", "su", "busybox"}
+
+
+# A command that names a shell, or runs code, opens one whatever program it is
+# (v1.14.0). Written as a list per program at first; that caught 52 of the 270
+# sudo tricks on GTFOBins, so the command is judged and not the name.
+_SHELL_WORD = re.compile(r"(?:^|[\s'\"=/!:(,|`;@])(?:ba|da|z|k|a|c|tc|fi)?sh(?=$|[\s'\"`);,|<&\]}\\:])")
+_RUNS_CODE = re.compile(
+    r"\bos\.(?:exec|system|popen)|\bpty\b|subprocess|posix_spawn|pcntl_exec|child_process|\bsystem\s*[(\"']|\bshell_exec|"
+    r"\bexec\s*[(\"'{]|/dev/tcp/|/inet/tcp|\bEXEC:|--checkpoint-action|--to-command|--unzip-command|core\.pager|"
+    r"ProxyCommand|(?:^|\s)-e\s*'?!|:!|-ex?\s+'?!|^\S+\s+!|--privileged|(?:-v|--volume|src=|source=)[= ]?/[:,]|\bchroot\s+/")
+# Here a shell's name is an ordinary word: installing zsh, or a login shell.
+_NAMES_ONLY = re.compile(r"^\S*(?:apt(?:-get|-cache)?|dpkg|dnf|yum|pacman|zypper|apk|snap|man|which|whereis|type|chsh|useradd|adduser|"
+                         r"usermod|update-alternatives|ls|stat|cat|chmod|chown|systemctl|service|grep|cp|mv|rm|tee|touch|test)(?:\s|$)")
+_SHELL_GIVEN = re.compile(r"(?:=|::)\s*['\"]?(?:/usr)?(?:/bin/)(?:ba|da|z)?sh\b")
+# Programs with a way to a shell from the inside, typed where no log sees it.
+# The names are from GTFOBins (https://gtfobins.github.io).
+_CAN_OPEN_SHELL = frozenset((
+    "R aa-exec ansible-playbook ansible-test aoss apt-get aptitude arch-nspawn ash asterisk at autoconf "
+    "autoheader autoreconf aws bash bashbug batcat bconsole bee borg bpftrace bundle busctl busybox byebug cabal "
+    "capsh cargo cdist certbot check_by_ssh check_ssl_cert choom chroot chrt clisp cmake cobc codex composer "
+    "cowsay cowthink cpan cpio cpulimit crash crontab csh csvtool ctr dash dc debugfs dhclient distcc dmesg "
+    "dmsetup doas docker dotnet dpkg dstat dvips easy_install easyrsa eb ed elvish emacs enscript env ex exiftool "
+    "expect facter fastfetch find firejail fish flock forge ftp fzf gawk gcc gcloud gdb gem genie ghc ghci gimp "
+    "ginsh git gnuplot go grc gtester guile hg hping3 iftop ionice ip irb ispell java jjs joe journalctl "
+    "jrunscript jshell jtag julia knife ksu kubectl latex latexmk ld.so less lftp loginctl logrotate logsave "
+    "ltrace lua lualatex luatex lxd m4 mail make man mawk minicom more mosh-server msfconsole msgfilter multitime "
+    "mysql nano ncdu ncftp needrestart neofetch nice nmap node nohup npm nroff nsenter octave opencode openvpn "
+    "opkg pandoc pdb pdflatex pdftex perf perl perlbug pexec pg php pic pidstat pip pipx pkexec plymouth podman "
+    "poetry posh pry psftp psql puppet pwsh python rake ranger rc restic rlwrap rpm rpmdb rpmquery rpmverify "
+    "rsync rtorrent ruby run-mailcap run-parts runscript rustc rustup sash scanmem scp screen script scrot sed "
+    "service setarch setlock sftp sg slsh smbclient socat softlimit split sqlite3 sqlmap ssh ssh-agent sshfs "
+    "sshpass sshuttle start-stop-daemon stdbuf strace su sudo systemctl systemd-resolve systemd-run tar task "
+    "taskset tasksh tclsh tcsh tdbtool telnet tex time timedatectl timeout tmate tmux top torify torsocks tshark "
+    "unshare uv vagrant valgrind vi vigr vim vipw volatility watch wg-quick wget wireshark wish xargs xdg-user- "
+    "dir xdotool yarn yash yt-dlp yum zathura zip zless zsh zypper "
+).split())
+_ROOT_DOES = (
+    ("LOGS OR AUDITING TAMPERED WITH", re.compile(
+        r"(?:\brm|truncate|shred|unlink|\btee|\bcp|\bmv|\bln|\bdd|sed -i|\bvi|chattr)\b.*(?:/var/log|/run/log|_history|wtmp|"
+        r"btmp|lastlog)|systemctl\s+(?:stop|disable|mask|kill)\s.*(?:auditd|syslog|journald|fail2ban|ufw|firewalld|apparmor|"
+        r"falco|wazuh|osquery|crowdsec|falcon)|service\s+(?:auditd|rsyslog|fail2ban|ufw)\s+stop|auditctl\s+(?:-e\s*0|-D)|"
+        r"journalctl\s.*--vacuum|setenforce\s+0|ufw\s+disable|iptables\s+-F|kill(?:all)?\b.*(?:auditd|syslog|journald)")),
+    ("A WAY BACK IN", re.compile(
+        r"authorized_keys|/etc/(?:sudoers|cron|passwd|shadow|ld\.so\.preload|rc\.local|profile|pam\.d|systemd/system|"
+        r"update-motd\.d)|/var/spool/cron|chmod\s.*(?:\+s|\b[2467]\d{3}\b|=\S*s)|setcap\s")),
+    ("ROOT READ OR COPIED SECRETS", re.compile(
+        r"/etc/(?:shadow|gshadow|krb5\.keytab)|/id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|/etc/ssh/ssh_host_\w+_key\b(?!\.pub)|"
+        r"\.kdbx\b|\.aws/credentials")),
+    ("ROOT DOWNLOADED SOMETHING", re.compile(
+        r"\b(?:curl|wget|ncat?|netcat|socat|ftpget|tftp)\b.*(?:https?://|ftp://|\d+\.\d+\.\d+\.\d+)")),
+)
+_READS_ONLY = re.compile(r"^\S*(?:cat|less|head|tail|grep|ls|stat|wc|md5sum|sha256sum|diff|file|cut|sort|awk)\b(?!.*[;|&>`$]|.*system)")
+
+
+def _opens_a_shell(cmd: str) -> bool:
+    prog, _, args = cmd.partition(" ")
+    if _RUNS_CODE.search(cmd):
+        return True
+    if _NAMES_ONLY.match(cmd):
+        return bool(_SHELL_GIVEN.search(args))
+    return bool(_SHELL_WORD.search(args))
 
 
 class _Privilege:
@@ -499,17 +565,36 @@ class _Privilege:
         self.ran: dict = {}
         self.refused: dict = {}
         self.changes: dict = {}
+        self.inside: dict = {}          # programs that can open a shell from the inside
         self.jobs: Counter = Counter()
         self.su_pam: dict = {}
         self.su_seen = self.sudo_rs = False
         self.sudo_ran = self.sudo_sessions = 0
         self.sudo_told: set = set()     # users sudo itself reported a wrong password for
         self.pam_fail: Counter = Counter()
+        self.where = ""                 # "line 12, Dec 17 02:10:01" of the line being read
+        self.first: dict = {}           # alert -> where it was first seen
+        self.kinds: Counter = Counter()
+        self.unkept = 0
 
     @staticmethod
-    def _note(where: dict, text: str, times: int = 1) -> None:
-        if text in where or len(where) < MAX_KEPT:
+    def _kind(text: str) -> str:
+        return re.split(r": | added to | became ", text)[0][:40]
+
+    def _note(self, where: dict, text: str, times: int = 1) -> None:
+        if where is not self.alerts:
+            if text in where or len(where) < MAX_KEPT:
+                where[text] = where.get(text, 0) + times
+            return
+        # Kept per kind, so that writing thousands of one can't crowd out another.
+        kind = self._kind(text)
+        kind = kind if kind in self.kinds or len(self.kinds) < 60 else "other"
+        if text in where or self.kinds[kind] < 200:
+            self.kinds[kind] += text not in where
             where[text] = where.get(text, 0) + times
+            self.first.setdefault(text, self.where)
+        else:
+            self.unkept += times
 
     def _sudo(self, msg: str, times: int) -> None:
         if msg.startswith("pam_unix(sudo:session): session opened"):
@@ -541,7 +626,20 @@ class _Privilege:
         words = cmd.split()
         if as_user == "root" and words and words[0].rsplit("/", 1)[-1] in _SHELLS and m.group("user") != "root":
             self._note(self.alerts, f"root shell through sudo: {user} ran {cmd}", times)
-        if as_user == "root" and _RE_ODD_PLACE.search(cmd):
+        elif as_user == "root" and _opens_a_shell(cmd):
+            self._note(self.alerts, f"root shell through another program: {user} ran {cmd}", times)
+        if as_user == "root":
+            prog = words[0].rsplit("/", 1)[-1] if words else ""
+            if re.sub(r"[\d.]+$", "", prog) in _CAN_OPEN_SHELL or prog in _CAN_OPEN_SHELL:
+                self._note(self.inside, f"{user}: {prog}", times)
+            only_reads = _READS_ONLY.match(cmd)
+            for what, pattern in _ROOT_DOES:
+                if only_reads and "SECRETS" not in what:
+                    continue
+                if pattern.search(cmd):
+                    self._note(self.alerts, f"{what}: {user} ran {cmd}", times)
+        moves_files = words and words[0].rsplit("/", 1)[-1] in _HANDLES_FILES and not _RE_ODD_PLACE.search(words[0])
+        if as_user == "root" and not moves_files and _RE_ODD_PLACE.search(cmd):
             self._note(self.alerts, f"root ran something from a temporary or hidden place: {user} ran {cmd}", times)
 
     def read(self, prog: str, msg: str, times: int = 1) -> None:
@@ -586,7 +684,8 @@ class _Privilege:
             elif m := _RE_DELETED.match(msg):
                 self._note(self.changes, f"account removed: {who(m, 'user')}", times)
         elif prog == "crontab" and (m := _RE_CRONTAB.match(msg)):
-            self._note(self.changes, f"{who(m, 'by')} {'changed' if m.group('what') == 'REPLACE' else 'deleted'}"
+            self._note(self.alerts if m.group("user") == "root" and m.group("what") == "REPLACE" else self.changes,
+                       f"{who(m, 'by')} {'changed' if m.group('what') == 'REPLACE' else 'deleted'}"
                        f" the crontab of {who(m, 'user')}", times)
         elif prog in ("CRON", "cron", "crond", "CROND") and (m := _RE_CRON_CMD.match(msg)):
             text = f"{who(m, 'user')}: {m.group('cmd').strip()[:200]}"
@@ -606,10 +705,31 @@ class _Privilege:
             else:
                 self._note(self.refused, f"{who(m, 'by')}, doas {(m.group('cmd2') or 'wrong password')[:200]}", times)
 
+    def _alerts(self) -> list:
+        """Every kind of alert gets a few lines, so many of one can't push out the only one of another."""
+        kinds: dict = {}
+        for text, n in self.alerts.items():
+            kinds.setdefault(self._kind(text), []).append((text, n))
+        out = ["!! PRIVILEGE CHANGES TO READ FIRST:"] if kinds else []
+        most = max(3, 48 // max(1, len(kinds)))
+        for rows in list(kinds.values())[:24]:
+            for text, n in rows[:most]:
+                where = self.first.get(text)
+                out.append(f"  {text}" + (f" ({n} times)" if n > 1 else "") + (f"  [{where}]" if where else ""))
+            if len(rows) > most:
+                out.append(f"    and {len(rows) - most} more like that")
+        if len(kinds) > 24:
+            out.append(f"  and {len(kinds) - 24} more kinds")
+        if self.unkept:
+            out.append(f"  {self.unkept} further event(s) were not kept: this log is unusually full of them")
+        return out
+
     def lines(self) -> list:
-        def block(title, items):
-            shown = [f"  {t}" + (f" ({n} times)" if n > 1 else "") for t, n in items[:40]]
-            more = [f"  and {len(items) - 40} more kinds"] if len(items) > 40 else []
+        def block(title, items, most=40):
+            # The rarest first: what an intruder does once is what routine buries.
+            items = sorted(items, key=lambda i: i[1]) if len(items) > most else items
+            shown = [f"  {t}" + (f" ({n} times)" if n > 1 else "") for t, n in items[:most]]
+            more = [f"  and {len(items) - most} more kinds, which happened as often or more"] if len(items) > most else []
             return [title, *shown, *more] if items else []
         if not self.su_seen:
             for t, n in self.su_pam.items():
@@ -617,11 +737,16 @@ class _Privilege:
         for (svc, by), n in self.pam_fail.items():
             if by not in self.sudo_told:
                 self._note(self.refused, f"{_shown_user(by or '?')}, wrong password at {svc}", n)
-        out = block("!! PRIVILEGE CHANGES TO READ FIRST:", list(self.alerts.items()))
-        out += block("Privilege escalation (sudo) events:", list(self.ran.items()))
+        out = self._alerts()
+        out += block("Privilege escalation (sudo) events:", list(self.ran.items()), 25)
+        inside = sorted(self.inside.items(), key=lambda i: i[1])
+        if inside:
+            out.append("Ran as root and able to open a shell from the inside, which no log line would show (GTFOBins), "
+                       "rarest first: " + ", ".join(f"{t} ({n})" for t, n in inside[:20])
+                       + (f" and {len(inside) - 20} more" if len(inside) > 20 else ""))
         out += block("Tried and refused (sudo, su, pkexec, doas). None of these ran:", list(self.refused.items()))
         out += block("Account, password and crontab changes:", list(self.changes.items()))
-        out += block("Commands started by cron:", self.jobs.most_common())
+        out += block("Commands started by cron:", self.jobs.most_common(), 25)
         if self.sudo_rs:
             out.append("Note: this sudo is sudo-rs (Ubuntu 26.04 and later), which does not log a refused "
                        "command. None listed is not proof that none was tried.")
@@ -629,6 +754,15 @@ class _Privilege:
             out.append(f"Note: {self.sudo_ran - self.sudo_sessions} sudo command line(s) have no session line to "
                        "go with them. Any local user can write such a line with `logger`, so check them.")
         return out
+
+
+def _fit(lines: list) -> str:
+    """The lines that fit, and a plain statement when some did not."""
+    text = "\n".join(lines)
+    if len(text) <= MAX_OUTPUT:
+        return text
+    return (text[:MAX_OUTPUT - 200].rpartition("\n")[0]
+            + "\n!! CUT HERE: there was more than fits. Use search or timeline for the rest.")
 
 
 def _message(line: str) -> tuple:
@@ -691,8 +825,15 @@ def auth_summary(workspace: str, source: str = "") -> dict:
 
     failed_by_ip: Counter = Counter()
     failed_by_user: Counter = Counter()
+    pam_by_ip: Counter = Counter()               # the same failures as PAM tells them, for logs with nothing else
+    pam_users: Counter = Counter()
+    logins: Counter = Counter()                  # (method, user, ip) -> times
+    login_first: dict = {}
+    tried_by_ip: dict = {}                       # ip -> {user: failures so far}
+    tries_on_user: dict = {}                     # user -> {ip: failures since the last login}
+    sprayed: dict = {}
+    from_many: dict = {}
     invalid_users: set[str] = set()
-    accepted: list[tuple[str, str, str]] = []   # (method, user, ip)
     privilege = _Privilege()
     new_users: list[str] = []
 
@@ -716,6 +857,7 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         key = (year_epoch, ts if ts is not None else (0, 0, 0, 0, 0), lineno)
 
         prog, msg, times = _message(line)
+        privilege.where = f"line {lineno}, {line[:19] if line[:1].isdigit() else line[:15]}"
         if prog in _AUTH_PROGS or msg.startswith(("Failed ", "Accepted ")):
             recognised += 1
         ssh = prog in _SSHD or not prog
@@ -723,14 +865,34 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             ip, user = m.group("ip"), _shown_user(m.group("user"))
             if m.group("invalid") and len(invalid_users) < MAX_KEPT:
                 invalid_users.add(user)
+            mine = tried_by_ip.setdefault(ip, {})
+            if user in mine or len(mine) < 200:
+                mine[user] = mine.get(user, 0) + times
+            on = tries_on_user.setdefault(user, {})
+            if ip in on or len(on) < 2_000:
+                on[ip] = on.get(ip, 0) + times
             failed_by_ip[ip] += times
             failed_by_user[user] += times
             events_by_ip.setdefault(ip, []).append((key, "fail", times))
         elif ssh and (m := _RE_ACCEPTED.match(msg)):
             ip = m.group("ip")
-            if len(accepted) < MAX_KEPT:
-                accepted.append((m.group("method"), m.group("user"), ip))
+            user = _shown_user(m.group("user"))
+            login = (m.group("method"), user, ip)
+            if login in logins or len(logins) < 20_000:
+                logins[login] += times
+                login_first.setdefault(login, privilege.where)
+            others = [u for u in tried_by_ip.get(ip, {}) if u != user]
+            if len(others) >= SPRAY_USERS:
+                sprayed.setdefault((ip, user), (len(others), privilege.where))
+            on = {i: n for i, n in tries_on_user.pop(user, {}).items() if i != ip}
+            if len(on) >= SPRAY_SOURCES and m.group("method") != "publickey":
+                from_many.setdefault((user, ip), (sum(on.values()), len(on), privilege.where))
             events_by_ip.setdefault(ip, []).append((key, "success", times))
+        elif prog in _SSHD and (m := _RE_SSH_PAM.match(msg)):
+            n = times * (int(m.group("n").split()[0][:6]) if m.group("n") else 1)
+            pam_by_ip[m.group("ip")] += n
+            if m.group("user"):
+                pam_users[_shown_user(m.group("user"))] += n
         elif prog:
             privilege.read(prog, msg, times)
         if prog in ("useradd", "adduser") and (m := _RE_NEWUSER.match(msg)):
@@ -762,7 +924,50 @@ def auth_summary(workspace: str, source: str = "") -> dict:
             "!! NOT AN AUTH LOG: no sshd, sudo, su or useradd line was found in "
             f"{lineno} line(s), so the zeros below are not a clean result. Look at the "
             "file with read_lines.")
-    lines.append(f"Total failed logins: {sum(failed_by_ip.values())}")
+    # What an analyst has to see comes first. Until v1.14.0 it came last, after
+    # every probed name and every login: on three weeks of an ordinary server's
+    # log the output was full before the first alert was reached.
+    if brute_then_success:
+        lines.append(
+            f"!! LIKELY SUCCESSFUL BRUTE FORCE (>={BRUTE_FORCE_THRESHOLD} failures "
+            f"BEFORE the first success from that source):"
+        )
+        for ip, n in brute_then_success[:20]:
+            lines.append(f"  {ip}: {n} failures preceded its first successful login")
+    if sprayed:
+        lines.append("!! LIKELY PASSWORD SPRAY THAT WORKED (one address tried several accounts, then got into one):")
+        for (ip, user), (n, where) in list(sprayed.items())[:20]:
+            lines.append(f"  {ip}: failed on {n} other account(s), then logged in as {user}  [{where}]")
+    if from_many:
+        lines.append("!! LOGIN AFTER FAILURES FROM MANY ADDRESSES (brute force spread out to stay under the limit, "
+                     "or background noise before a real login; check the address):")
+        for (user, ip), (n, sources, where) in list(from_many.items())[:20]:
+            lines.append(f"  {user}: {n} failures from {sources} other addresses, then a password login from {ip}  [{where}]")
+    lines += privilege.lines()
+    if new_users:
+        lines.append(f"New accounts created: {', '.join(new_users[:40])}")
+
+    if logins:
+        lines.append("Successful logins:")
+        per_user: Counter = Counter()
+        for (_, user, _), n in logins.items():
+            per_user[user] += n
+        # An address a regular user came from only once or twice stands out.
+        odd = [k for k, n in logins.items() if n <= 2 and per_user[k[1]] >= 10]
+        for key in odd[:15]:
+            lines.append(f"  {key[1]} via {key[0]} from {key[2]}  <-- rare: {logins[key]} of "
+                         f"{per_user[key[1]]} logins  [{login_first[key]}]")
+        rare = set(odd)
+        rest = [(k, n) for k, n in logins.most_common() if k not in rare]
+        for (method, user, ip), n in rest[:25]:
+            lines.append(f"  {user} via {method} from {ip}" + (f" ({n} times)" if n > 1 else ""))
+        if hidden := max(0, len(rest) - 25) + max(0, len(odd) - 15):
+            lines.append(f"  and {hidden} more combinations of user and address")
+    if pam_by_ip and not failed_by_ip:
+        lines.append("sshd wrote no 'Failed password' lines here, so these failures are from PAM:")
+        failed_by_ip, failed_by_user = pam_by_ip, pam_users
+    lines.append(f"Total failed logins: {sum(failed_by_ip.values())}"
+                 + (f" from {len(failed_by_ip)} address(es)" if failed_by_ip else ""))
     if failed_by_ip:
         lines.append("Top source IPs by failed attempts:")
         for ip, n in failed_by_ip.most_common(10):
@@ -772,26 +977,15 @@ def auth_summary(workspace: str, source: str = "") -> dict:
         for u, n in failed_by_user.most_common(10):
             lines.append(f"  {u}: {n}")
     if invalid_users:
-        lines.append(f"Invalid (non-existent) users probed: {', '.join(sorted(invalid_users))}")
-    if accepted:
-        lines.append("Successful logins:")
-        for method, user, ip in accepted:
-            lines.append(f"  {user} via {method} from {ip}")
-    if brute_then_success:
-        lines.append(
-            f"!! LIKELY SUCCESSFUL BRUTE FORCE (>={BRUTE_FORCE_THRESHOLD} failures "
-            f"BEFORE the first success from that source):"
-        )
-        for ip, n in brute_then_success:
-            lines.append(f"  {ip}: {n} failures preceded its first successful login")
-    lines += privilege.lines()
-    if new_users:
-        lines.append(f"New accounts created: {', '.join(new_users)}")
+        names = sorted(invalid_users)
+        lines.append(f"Invalid (non-existent) users probed: {', '.join(names[:40])}"
+                     + (f" and {'at least ' if len(names) >= MAX_KEPT else ''}{len(names) - 40} more"
+                        if len(names) > 40 else ""))
 
     return {
         "command": f"auth_summary({source or path.name})",
         "returncode": 0,
-        "stdout": "\n".join(([stream.notice()] if stream.truncated else []) + lines)[:MAX_OUTPUT],
+        "stdout": _fit(([stream.notice()] if stream.truncated else []) + lines),
         "stderr": stream.notice(),
         "timed_out": False,
     }
@@ -817,15 +1011,66 @@ def _request(req: str) -> tuple:
 
 
 def _decoded(path: str) -> str:
-    """The path with its %-escapes undone twice, so an encoded probe still matches."""
-    return unquote_plus(unquote_plus(path))
+    """The path with its %-escapes undone, three times over, so an encoded probe still matches."""
+    for _ in range(3):
+        if "%" not in path and "+" not in path:
+            break
+        path = unquote_plus(path)
+    return path
 
 
-_SUSPICIOUS_PATH = re.compile(
-    r"(\.\./|%2e%2e|/etc/passwd|union(\s|\+)+select|<script|\bor\s+1=1\b|"
-    r"/\.git|/wp-login|/phpmyadmin|/admin\b|\.php\?|cmd=|/shell)",
-    re.IGNORECASE,
+# What a request is trying, the worst first. A request counts once, as the worst it matches.
+_PROG = (r"(?:id|whoami|uname|ls|cat|pwd|dir|bash|sh|wget|curl|nc|ncat|python3?|perl|php|powershell|ping|sleep|echo|type|"
+         r"netstat|ifconfig|ipconfig|nslookup|expr|printf|eval)")
+_WEB_SIGNS = (
+    ("command execution", re.compile(
+        rf"/dev/tcp/|\b(?:bash|sh|nc|ncat)\s+-[a-z]|[;|`\n]\s*{_PROG}\b|&\s*{_PROG}(?:[\s$|;&]|$)|\$\(|\$\{{?IFS|"
+        r"[?&](?!(?:type|sort|by|order\w*|key|fields?|s|q|search|query|term|lang|name)=)[\w\[\]]{1,20}=\s*"
+        r"(?:id|dir|ls|pwd|whoami|uname|sh|bash|netstat|ifconfig|ipconfig)(?:$|[&;|]|\s+[-/])|"
+        r"[?&][\w\[\]]{1,20}=\s*(?:/usr)?(?:/bin/(?:\w+)|(?:cat|ls|wget|curl|nc|ncat|python3?|perl|php|bash|sh|powershell|"
+        r"nslookup|type|ping|uname)\s+[-/.]|(?:wget|curl)\s+\w+[:.]|sleep\s+\d+(?:$|&)|cat\s+\w+\.\w+(?:$|&))|"
+        rf"\(\)\s*\{{|\$\{{(?:jndi|lower|upper|env|sys|::)|"
+        r"\b(?:system|passthru|shell_exec|popen|proc_open|phpinfo)\s*\(", re.I)),
+    ("a script in a folder for uploads", re.compile(
+        r"/(?:uploads?|images?|img|media|te?mp|cache|attachments?|avatars?|static|userfiles)/[^?]{0,300}"
+        r"\.(?:php\d?|phtml|phar|pht|jspx?|aspx?|ashx|cgi)(?:\.\w{1,5})?(?:$|[?/;])", re.I)),
+    ("reading files outside the site", re.compile(
+        r"\.\.[/\\]|/etc/(?:passwd|shadow|hosts|issue)|/proc/self|(?:php|file|data|expect|phar|zip)://|win\.ini|"
+        r"[?&][\w\[\]]{1,30}=[^&]{0,20}?/(?:etc|proc|root|boot|opt/\w+|usr/(?:local|share|lib|bin|pkg|home)|var|private|home/\w+|apache2?|logs)/|"
+        r"[?&][\w\[\]]{1,30}=[a-z]:[\\/]|=Li4v|=L2V0Yy9|\x00", re.I)),
+    ("SQL injection", re.compile(
+        r"union(?:\s|/\*[^*]{0,50}\*/)+(?:all\s+)?select\s*(?:[\d(@'\"*,]|null|\w+\s*[,(])|[(;\'\"]\s*select\b.{1,200}\bfrom\s+\w|"
+        r"\bselect\s[^&]{0,80}[*,(@][^&]{0,120}\sfrom\s+\w|"
+        r"['\")\s](?:or|and|\|\||&&)\s*[('\"]*([\w%]*)['\")\s]*(?:=|like|>|<)\s*[('\"]*\1|"
+        r"['\")]\s*(?:or|and)\s+['\"(]*\w+['\")]*\s*(?:=|like\b|>|<|/\*|--|#|$)|\bor\s+\d+\s*(?:=|/\*|--|#|<|>)|"
+        r"\b(?:pg_sleep|sleep|benchmark|extractvalue|updatexml|load_file|utl_http|utl_inaddr)\s*[.(]|'\s*(?:\|\||;|--|\+)|"
+        r"waitfor\s+delay|information_schema|into\s+outfile|xp_cmdshell|@@version|(?<![a-z])(?:--|#|/\*)\s*$|\border\s+by\s+\d+\s*(?:--|#)",
+        re.I)),
+    ("template or script injection", re.compile(
+        r"\{\{.{1,60}\}\}|<%=|[$#*@%]\{[^}]{0,40}[*(.|][^}]{0,40}\}|<script|</?(?:iframe|object|embed|svg|math|body|img|meta|"
+        r"link|style|base|form|input|video|audio|xss|html)\b|<[a-z][^>]{0,200}[\s/]on[a-z]{3,20}\s*=|javascript\s*:|"
+        r"\bon(?:error|load|click|mouseover|focus)\s*=|data:text/html|\balert\s*[(`]", re.I)),
+    ("a file sent to the server", re.compile(r"(?!)")),        # decided from the method, see _web_sign
+    ("a probe for something known", re.compile(
+        r"/\.(?:git|env|svn|aws|ssh|ht|ds_store)|/wp-login|/phpmyadmin|/admin\b|\.php\?|cmd=|/shell|phpunit|/actuator|"
+        r"/cgi-bin/|/server-status|/xmlrpc\.php|%2e%2e", re.I)),
 )
+_SERIOUS = 5                 # signs before this one are attacks, not probes
+
+
+def _web_sign(method: str, path: str, plain: str, status: str, ua: str):
+    """Index in _WEB_SIGNS of the worst thing this request matches, or None."""
+    for n, (_, pattern) in enumerate(_WEB_SIGNS):
+        if pattern.search(path) or pattern.search(plain):
+            return n
+        if n == 0 and ("${" in ua or "() {" in ua) and pattern.search(ua):
+            return n
+        if n == _SERIOUS and method in ("POST", "PUT") and status[:1] == "2" and (
+                method == "PUT" or re.search(r"upload|import|attach", plain.partition("?")[0], re.I)):
+            return n
+    return None
+
+
 _SCANNER_UA = re.compile(r"(sqlmap|nikto|nmap|gobuster|dirbuster|masscan|hydra|fuzz)", re.IGNORECASE)
 
 # Known tools by the user agent they send, for the sweep in web_log_summary.
@@ -877,8 +1122,10 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
     by_ip: Counter = Counter()
     by_status: Counter = Counter()
     scanners: set[str] = set()
-    suspicious: Counter = Counter()      # the same request again is one line, counted
-    suspicious_total = 0
+    suspicious: dict = {}                # (sign, shape of the request) -> what is kept about it
+    suspicious_total = unkept = 0
+    not_found: Counter = Counter()
+    doing: dict = {}                     # ip -> {sign: answered with a 2xx}
     tools_seen: dict = {}
     total = 0
 
@@ -913,14 +1160,35 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
                 seen["first"] = seen["first"] or stamp
                 seen["last"] = stamp or seen["last"]
                 break
-        if _SCANNER_UA.search(ua) and len(scanners) < MAX_KEPT:
+        if _SCANNER_UA.search(ua) and len(scanners) < 60:
             scanners.add(f"{ip} ({ua[:60]})")
-        if _SUSPICIOUS_PATH.search(path_req) or _SUSPICIOUS_PATH.search(_decoded(path_req)):
-            suspicious_total += 1
-            flag = "  <-- HTTP 200!" if m.group("status") == "200" else ""
-            shown = f"{ip} {method} {path_req[:120]} [{m.group('status')}]{flag}"
-            if shown in suspicious or len(suspicious) < 50:   # only 50 are ever printed
-                suspicious[shown] += 1
+        status = m.group("status")
+        if status == "404":
+            not_found[ip] += 1
+        plain = _decoded(path_req)
+        sign = _web_sign(method, path_req, plain, status, ua)
+        if sign is None:
+            continue
+        suspicious_total += 1
+        worked = status[:1] == "2"
+        if ip in doing or len(doing) < 50_000:
+            mine = doing.setdefault(ip, {})
+            mine[sign] = mine.get(sign, False) or worked
+        key = (sign, re.sub(r"\d+", "N", plain.lower())[:160])
+        row = suspicious.get(key)
+        if row is None:
+            if len(suspicious) >= 20_000:
+                unkept += 1
+                continue
+            row = suspicious[key] = {"n": 0, "ips": set(), "worked": 0, "shown": None}
+        row["n"] += 1
+        row["worked"] += worked
+        if len(row["ips"]) < 1_000:
+            row["ips"].add(ip)
+        if row["shown"] is None or (worked and not row["shown"][1]):
+            flag = f"  <-- HTTP {status}!" if worked else ""
+            row["shown"] = (f"{ip} {method} {path_req[:160]} [{status}]{flag}  [line {total + unparsed}, "
+                            f"{m.group('ts')[:20]}]", worked)
 
     considered = total + unparsed
     lines = [f"Parsed {total} of {considered} non-empty lines."]
@@ -943,6 +1211,44 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
         )
     if by_status:
         lines.append("Status codes: " + ", ".join(f"{k}={v}" for k, v in sorted(by_status.items())))
+    # Who and what, before the counts. Until v1.14.0 the first 50 requests that
+    # matched anything were printed in the order they came, so a break-in on day
+    # 17 lost its place to three weeks of bots asking for /wp-login.php.
+    def attacks(ip):
+        return [n for n in doing[ip] if n < _SERIOUS]
+    worst = sorted((ip for ip in doing if attacks(ip)),
+                   key=lambda ip: (-sum(1 + 2 * doing[ip][n] for n in attacks(ip)), -not_found[ip], ip))
+    if worst:
+        lines.append("!! ADDRESSES TO FOLLOW FIRST (what each tried; use timeline with contains=<address>):")
+        for ip in worst[:12]:
+            tried = ", ".join(_WEB_SIGNS[n][0] + (" (answered 2xx)" if ok else "") for n, ok in sorted(doing[ip].items()))
+            lines.append(f"  {ip}: {tried}; {by_ip[ip]} request(s), {not_found[ip]} not found")
+        if len(worst) > 12:
+            lines.append(f"  and {len(worst) - 12} more")
+    if suspicious:
+        lines.append(f"Suspicious requests ({suspicious_total}): the worst kind first, answered ones before refused")
+        for n, (what, _) in enumerate(_WEB_SIGNS):
+            rows = sorted((v for (sign, _), v in suspicious.items() if sign == n), key=lambda v: (not v["worked"], v["n"]))
+            if not rows:
+                continue
+            lines.append(f" {what}:")
+            most = 12 if n < _SERIOUS else 8
+            def line(v):
+                sources = len(v["ips"])
+                many = f" from {sources}{' or more' if sources >= 1_000 else ''} addresses" if sources > 1 else ""
+                return v["shown"][0] + (f"  (x{v['n']}{many})" if v["n"] > 1 else "")
+            lines += [f"  {line(v)}" for v in rows[:most]]
+            if len(rows) > most:
+                lines.append(f"  and {len(rows) - most} more different ones. The most frequent: "
+                             + line(max(rows[most:], key=lambda v: v["n"])))
+        if unkept:
+            lines.append(f"  {unkept} further request(s) were not kept: this log is unusually full of them")
+    elif total:
+        lines.append(
+            "No suspicious requests matched the built-in patterns "
+            f"across the {total} parsed line(s)."
+        )
+
     if by_ip:
         lines.append("Top source IPs:")
         for ip, n in by_ip.most_common(10):
@@ -961,20 +1267,10 @@ def web_log_summary(workspace: str, source: str = "") -> dict:
         lines.append("Scanner user-agents seen:")
         for s in sorted(scanners):
             lines.append(f"  {s}")
-    if suspicious:
-        lines.append(f"Suspicious requests ({suspicious_total}):")
-        for s, n in suspicious.items():
-            lines.append(f"  {s}" + (f"  (x{n})" if n > 1 else ""))
-    elif total:
-        lines.append(
-            "No suspicious requests matched the built-in patterns "
-            f"across the {total} parsed line(s)."
-        )
-
     return {
         "command": f"web_log_summary({source or path.name})",
         "returncode": 0,
-        "stdout": "\n".join(([stream.notice()] if stream.truncated else []) + lines)[:MAX_OUTPUT],
+        "stdout": _fit(([stream.notice()] if stream.truncated else []) + lines),
         "stderr": stream.notice(),
         "timed_out": False,
     }
@@ -1039,7 +1335,7 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
         try:
             with _open_log(path) as f:
                 for lineno, line in enumerate(_capped_lines(f), start=1):
-                    if lineno > MAX_LINES_PER_SOURCE:
+                    if lineno > (MAX_SUMMARY_LINES if needle else MAX_LINES_PER_SOURCE):
                         stats["truncated"] = True
                         break
                     line = line.rstrip("\n")
@@ -1080,7 +1376,7 @@ def timeline(workspace: str, sources=None, contains: str = "", start: str = "",
             f"Clock: {clock.note()}."]
     for rel, st in per_source.items():
         extra = f", {st['untimed']} without a timestamp" if st["untimed"] else ""
-        cut = f", cut at {MAX_LINES_PER_SOURCE} lines" if st["truncated"] else ""
+        cut = f", cut at {MAX_SUMMARY_LINES if needle else MAX_LINES_PER_SOURCE} lines" if st["truncated"] else ""
         head.append(f"  {rel}: {st['timed']} timed{extra}{cut}")
     head += [f"  !! {x}" for x in skipped]
     if len(events) > len(shown):

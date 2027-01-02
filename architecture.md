@@ -663,6 +663,12 @@ Which addresses count is decided in `safety.py` (v1.13.1). `undoes_something` is
 the short list no tool opens, redirects included. `changes_something` is wider
 and only for the crawler, which opens links nobody chose.
 
+Log summaries (v1.14.0) are ordered by what an analyst has to act on, because the
+output has a limit and whatever comes last is what gets lost. Each kind of alert
+has its own quota, so a flood of one can't push out another, and anything not
+kept is said to be not kept. Commands are judged by what they do and not by the
+program's name: a list per program caught 52 of GTFOBins' 270 shell tricks.
+
 Patterns that read a page must take time in step with its size (v1.13.1). A
 pattern can't be interrupted, so a deadline doesn't help. A test feeds each one a
 full-size page of the input it likes least.

@@ -145,6 +145,11 @@ _FRIENDLY = {
 }
 
 
+# The SDK's own limits are ten minutes for each try and two more tries of its
+# own. Around call_with_retry that came to more than an hour of silence when a
+# connection went quiet (v1.14.0). One layer retries, and it says so.
+CLIENT = {"timeout": 240.0, "max_retries": 0}
+
 KEY_VAR = "ANTHROPIC_API_KEY"
 KEY_PAGE = "https://console.anthropic.com -> API keys -> Create Key"
 

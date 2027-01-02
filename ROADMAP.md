@@ -358,6 +358,10 @@ stay that way until a box gives them something to do.
 
 - Links that delete or log out are never opened. Hostile pages can't freeze it.
 
+## v1.14.0 - the hunt on a real server's logs (shipped)
+
+- Both log summaries lead with the attack and hold up on weeks of noise.
+
 ## Next
 
 - The first live run of `run_door_check`, `run_crawl` and `known_vulns_lookup`.

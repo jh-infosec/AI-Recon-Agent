@@ -23,6 +23,9 @@ Two safety properties, mirroring the recon side's target allowlist:
 - **Path-locked.** Every tool call is confined to the `--logs` workspace; it
   can't wander to `/etc/shadow` via `../..` or a planted symlink.
 
+Both summaries put what matters first and give the line number, so a break-in
+shows up in weeks of ordinary traffic too.
+
 The tools Claude drives: `list_sources`, `read_lines`, `search` (regex),
 `auth_summary` (SSH brute force, including "failed many times then succeeded",
 and how anyone became root or tried to: sudo, su, account, group and cron

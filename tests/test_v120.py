@@ -81,7 +81,7 @@ def _hunt(tmp_path, monkeypatch, capsys, workspace, turns):
     def create(**kw):
         requests.append(kw)
         return turns.pop(0)
-    monkeypatch.setattr(hunt.anthropic, "Anthropic", lambda api_key: SimpleNamespace(
+    monkeypatch.setattr(hunt.anthropic, "Anthropic", lambda api_key, **_: SimpleNamespace(
         messages=SimpleNamespace(create=create)))
     monkeypatch.setattr(hunt, "call_with_retry", lambda fn, on_retry=None: fn())
     monkeypatch.setattr(report, "REPORTS_DIR", tmp_path / "reports")

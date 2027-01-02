@@ -57,7 +57,7 @@ import report as report_mod
 import state as state_mod
 import vulns
 import wordgen
-from apiclient import call_with_retry, explain, get_key
+from apiclient import CLIENT, call_with_retry, explain, get_key
 from knowledge import format_for_prompt
 from report import SessionReport
 from safety import NotAuthorizedError, assert_authorized, is_this_machine
@@ -711,7 +711,7 @@ def main():
     if not api_key:
         sys.exit(1)
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key, **CLIENT)
     report = SessionReport(args.target, meta["platform"], meta["note"])
     surface = AttackSurface()
     telemetry = Telemetry(MODEL)

@@ -338,7 +338,7 @@ def test_the_agent_loop_builds_a_wordlist_from_its_own_surface(tmp_path, monkeyp
                      "open_ports": [80], "hostnames": []},
         "run_whatweb": {"plugins": {"WordPress": ["6.4"]}},
     }
-    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: SimpleNamespace(
+    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key, **_: SimpleNamespace(
         messages=SimpleNamespace(create=lambda **kw: turns.pop(0))))
     monkeypatch.setattr(agent, "assert_authorized", lambda t: {"platform": "homelab",
                                                                 "note": "t"})

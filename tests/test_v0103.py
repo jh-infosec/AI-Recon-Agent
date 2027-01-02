@@ -104,7 +104,7 @@ def _run(tmp_path, monkeypatch, capsys, target):
         SimpleNamespace(content=[SimpleNamespace(type="text", text="still done")],
                         stop_reason="end_turn", usage=None),
     ]
-    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: SimpleNamespace(
+    monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key, **_: SimpleNamespace(
         messages=SimpleNamespace(create=lambda **kw: turns.pop(0))))
     monkeypatch.setattr(agent, "assert_authorized", lambda t: {"platform": "homelab",
                                                                 "note": "t"})

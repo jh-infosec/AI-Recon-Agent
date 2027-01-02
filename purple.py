@@ -44,7 +44,7 @@ import anthropic
 import caching
 import completeness
 import console
-from apiclient import call_with_retry, explain, get_key
+from apiclient import CLIENT, call_with_retry, explain, get_key
 from report import PurpleReport
 from telemetry import Telemetry
 from version import __version__
@@ -681,7 +681,7 @@ def main():
     if not api_key:
         sys.exit(EXIT_ERROR)
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key, **CLIENT)
     telemetry = Telemetry(MODEL)
     report = PurpleReport(args.recon, args.hunt, recon.get("target"), hunt.get("workspace"))
     report.log_not_run(not_run)

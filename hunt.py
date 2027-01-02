@@ -42,7 +42,7 @@ import envelope
 import parsers
 import repeats
 import report as report_mod
-from apiclient import call_with_retry, explain, get_key
+from apiclient import CLIENT, call_with_retry, explain, get_key
 from detections import format_for_prompt
 from report import HuntReport
 from tools import loganalysis as la
@@ -346,7 +346,7 @@ def main():
     if not api_key:
         sys.exit(1)
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key, **CLIENT)
     report = HuntReport(args.logs)
 
     print(console.agent("hunt", f"v{__version__} - workspace "

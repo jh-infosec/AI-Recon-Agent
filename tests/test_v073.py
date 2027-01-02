@@ -104,7 +104,7 @@ def run_session(tmp_path, monkeypatch, capsys):
     """Run agent.main() over a scripted conversation; return (client, exit, out, md)."""
     def _run(turns):
         client = FakeClient(turns)
-        monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key: client)
+        monkeypatch.setattr(agent.anthropic, "Anthropic", lambda api_key, **_: client)
         monkeypatch.setattr(agent, "assert_authorized",
                             lambda t: {"platform": "homelab", "note": "test"})
         monkeypatch.setattr(agent, "dispatch_tool", _fake_dispatch)

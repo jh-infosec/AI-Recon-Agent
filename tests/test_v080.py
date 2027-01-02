@@ -270,7 +270,7 @@ def run(pair, monkeypatch, capsys):
 
     def _run(answers, extra=()):
         client = FakeClient(answers)
-        monkeypatch.setattr(purple.anthropic, "Anthropic", lambda api_key: client)
+        monkeypatch.setattr(purple.anthropic, "Anthropic", lambda api_key, **_: client)
         monkeypatch.setattr(purple, "call_with_retry", lambda fn, **kw: fn())
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
         monkeypatch.setattr(sys, "argv", ["purple.py", "--recon", str(rec), "--hunt", str(hunt),
@@ -409,7 +409,7 @@ def test_the_hunt_loop_stamps_its_calls_too(tmp_path, monkeypatch, capsys):
                         stop_reason="end_turn", usage=None),
     ]
     monkeypatch.setattr(hunt.anthropic, "Anthropic",
-                        lambda api_key: SimpleNamespace(messages=SimpleNamespace(
+                        lambda api_key, **_: SimpleNamespace(messages=SimpleNamespace(
                             create=lambda **kw: turns.pop(0))))
     monkeypatch.setattr(hunt, "call_with_retry", lambda fn, **kw: fn())
     monkeypatch.setattr(report, "REPORTS_DIR", tmp_path)

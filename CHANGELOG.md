@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.14.0] - 2026-12-29 - the hunt on a real server's logs
+
+I buried a made-up break-in in three weeks of ordinary traffic. The hunt tools showed 1 of its 15 signs in the login log and 1 of 6 in the web log. On a small log they had done well. The important lines came last, and routine filled the output before them. Now it's 15 of 15 and 6 of 6, on up to 330,000 lines.
+
+Changed: **both log summaries start with what matters**: who got in and how, root shells, logs being wiped, ways back in, and which address to follow first. Each line says where in the log it is.
+
+Added: spots one password tried on many accounts, one account attacked from many addresses, and a login from an address that user hardly ever uses.
+
+Added: spots root shells opened through any program, tampering with logs or auditing, new ways back in, and secrets being read. Programs that can hide a shell inside (less, vim) are named, since a log can't show what was typed there.
+
+Changed: web requests are sorted by what they try: running commands, scripts in upload folders, reading files, SQL injection, script injection. Encoding three layers deep doesn't hide them.
+
+Fixed: filling a log on purpose could push the real events out.
+
+Fixed: logs where sshd only reports through PAM (older Red Hat) counted as having no logins at all.
+
+Fixed: if Claude's side went silent, a scan could sit there for over an hour. It gives up on each try after four minutes and says it's retrying.
+
+Checked against lists and logs other people made:
+
+| Test | Caught |
+| --- | --- |
+| GTFOBins sudo tricks that give a shell | 196 of 270 |
+| Command injection (commix list) | 1,500 of 1,500 |
+| Reading files (Jhaddix list) | 782 of 930 |
+| Script injection (Jhaddix list) | 105 of 110 |
+| SQL injection (generic list, many entries are fragments) | 157 of 268 |
+
+The rules were adjusted while looking at these lists, so expect less on new ones. In 10,000 requests to a real public website they called one address an attacker, and that was a broken crawler. The shell tricks they miss sit inside a file or are typed later, which sudo doesn't log.
+
 ## [1.13.1] - 2026-12-29 - the crawler must not change anything
 
 Update before you use `run_crawl` on a box. This came out of a full run against a practice box with real software on it (WordPress, DokuWiki, phpMyAdmin, MariaDB, a Docker image store) and one site written badly on purpose.
